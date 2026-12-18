@@ -103,6 +103,7 @@ fn quote_path(path: &std::path::PathBuf) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     #[test]
     fn quote_adds_quotes_when_needed() {
