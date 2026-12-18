@@ -4,8 +4,9 @@ members = [
     "crates/easyclipper-core",
     "crates/easyclipper-ffmpeg",
     "crates/easyclipper-cli",
+    "apps/easyclipper-ui",
 ]
-default-members = ["crates/easyclipper-cli"]
+default-members = ["crates/easyclipper-cli", "apps/easyclipper-ui"]
 
 [workspace.package]
 version = "0.1.0"
@@ -19,6 +20,7 @@ easyclipper-ffmpeg = { path = "crates/easyclipper-ffmpeg" }
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 futures-util = "0.3"
+global-hotkey = "0.11"
 notify = "7"
 obws = { version = "0.15", features = ["events"] }
 serde = { version = "1", features = ["derive"] }

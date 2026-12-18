@@ -2,17 +2,25 @@
 
 Pure-Rust rewrite of [Easy Clip](https://github.com/Trebossalol/easy-clip): save OBS Replay Buffer clips fast via **stream-copy** trim (not full x264 re-encode).
 
-**Milestone 1 (this branch):** headless CLI + OBS WebSocket v5 + Fast trim. No UI yet (iced lands in M2).
+**Milestones shipped in this tree**
+
+- **M1** — headless CLI + OBS WebSocket v5 + Fast trim  
+- **M2** — iced tray app, OS global hotkeys, `config.json`, confirm toast  
+
+Windows is the product target; Linux is best-effort for development (see [docs/tray-mvp.md](docs/tray-mvp.md)).
 
 ## Workspace
 
 ```
 crates/
-  easyclipper-core/     # OBS client, wait-for-file, save-and-trim pipeline
+  easyclipper-core/     # OBS client, config, clip lock, save-and-trim pipeline
   easyclipper-ffmpeg/   # ffprobe + ffmpeg stream-copy trim
-  easyclipper-cli/      # `easyclipper` binary
+  easyclipper-cli/      # `easyclipper` CLI binary
+apps/
+  easyclipper-ui/       # iced tray daemon (`easyclipper-ui`)
 docs/
   latency.md            # T_poll / T_trim measurement notes
+  tray-mvp.md           # tray / hotkeys / Linux limitations
 ```
 
 ## Requirements
@@ -25,15 +33,27 @@ docs/
 
 ```bash
 cargo build -p easyclipper-cli --release
+cargo build -p easyclipper-ui --release
 ```
 
-## Clip (Fast path)
+## Tray app (M2)
 
 ```bash
-# Keep the last 30 seconds of the replay buffer
+cargo run -p easyclipper-ui --release
+```
+
+- Writes `%APPDATA%\EasyClipper\config.json` on first run (Linux: `~/.config/EasyClipper/config.json`)
+- Default hotkeys: `Ctrl+Shift+Digit1`…`Digit4` → 30 s / 60 s / 5 min / 10 min
+- Tray menu: clip presets, status window, quit
+- Confirm toast after each clip; single-flight lock rejects overlapping jobs
+
+Details: [docs/tray-mvp.md](docs/tray-mvp.md).
+
+## CLI clip (M1 Fast path)
+
+```bash
 easyclipper clip --seconds 30
 
-# Custom OBS endpoint / output folder
 easyclipper clip --seconds 60 \
   --host 127.0.0.1 --port 4455 \
   --password 'your-obs-websocket-password' \
@@ -50,15 +70,15 @@ If OBS is not running or WebSocket is unreachable, the CLI exits with a clear er
 
 ## Tests
 
-Unit/integration tests cover ffmpeg stream-copy and file-stability waiting **without** a live OBS instance:
-
 ```bash
 cargo test --workspace
 ```
 
-## Scope (intentional non-goals for M1)
+Covers ffmpeg stream-copy, file-stability wait, config round-trip, and clip lock **without** a live OBS instance.
 
-- iced tray / hotkeys / library UI (M2+)
+## Out of scope (later)
+
+- Library UI / settings panels (M3)
 - Accurate re-encode cutter / GIF / downscale (M4)
-- AppData config migration, installer (M5)
+- AppData migration from Electron EasyClip, installer (M5)
 - Logitech / G HUB / Action Ring — out of product scope
