@@ -4,6 +4,7 @@
 
 mod clip;
 mod config;
+mod cutter;
 mod library;
 mod lock;
 mod obs;
@@ -16,6 +17,10 @@ mod watcher;
 pub use clip::{ClipError, ClipOptions, ClipResult, ClipTimings, save_and_trim};
 pub use config::{
     AppConfig, ClipPreset, ConfigError, DEFAULT_PRESET_SECONDS, MAX_CLIP_PRESETS,
+};
+pub use cutter::{
+    CutJobResult, CutterError, accurate_cut_file, cut_overwrite, cut_to_new_file,
+    export_gif_for_clip, refresh_clip_thumbnail,
 };
 pub use library::{
     ClipRecord, ImportOptions, LibraryError, LibraryPaths, delete_clip, delete_tag_and_detach,

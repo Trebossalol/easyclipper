@@ -11,6 +11,7 @@ use tracing::{info, warn};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayAction {
     Clip(u64),
+    ShowOverlay,
     ShowLibrary,
     ShowSettings,
     Quit,
@@ -37,6 +38,11 @@ impl TrayHub {
 
         menu.append(&PredefinedMenuItem::separator())
             .map_err(|err| format!("tray menu separator failed: {err}"))?;
+
+        let overlay = MenuItem::new("Schnellaktion", true, None);
+        actions.push((overlay.id().clone(), TrayAction::ShowOverlay));
+        menu.append(&overlay)
+            .map_err(|err| format!("tray menu append failed: {err}"))?;
 
         let lib = MenuItem::new("Bibliothek", true, None);
         actions.push((lib.id().clone(), TrayAction::ShowLibrary));

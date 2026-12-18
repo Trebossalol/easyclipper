@@ -1,4 +1,4 @@
-//! iced daemon: tray + hotkeys + library/settings + Fast clip.
+//! iced daemon: tray + hotkeys + library/settings + overlay + Accurate cutter.
 
 use std::{
     path::PathBuf,
@@ -9,14 +9,16 @@ use std::{
 use easyclipper_core::{
     AppConfig, ClipLock, ClipOptions, ClipPreset, ClipRecord, FolderWatcher, ImportOptions,
     LibraryPaths, ObsSession, TagRecord, WaitConfig, WatchEvent, app_data_dir, config_path,
-    create_tag, delete_clip, delete_tag_and_detach, import_clip_from_file, launch_obs, list_clips,
-    list_tags, open_path, remove_clip_by_file_path, rename_clip, reveal_path, save_and_trim,
+    create_tag, cut_overwrite, cut_to_new_file, delete_clip, delete_tag_and_detach,
+    export_gif_for_clip, import_clip_from_file, launch_obs, list_clips, list_tags, open_path,
+    refresh_clip_thumbnail, remove_clip_by_file_path, rename_clip, reveal_path, save_and_trim,
     scan_and_import, set_clip_tags,
 };
-use easyclipper_ffmpeg::FfmpegTools;
+use easyclipper_ffmpeg::{CutRange, FfmpegTools, ScaleTarget, detect_video_encoder};
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 use iced::{
-    Background, Color, Element, Length, Subscription, Task, Theme, alignment, time, window,
+    Background, Color, Element, Event, Length, Subscription, Task, Theme, alignment, event,
+    keyboard, time, window,
     widget::{column, container, space, text},
 };
 use tracing::{error, info, warn};
@@ -25,7 +27,9 @@ use crate::{
     hotkeys::HotkeyHub,
     tray::{TrayAction, TrayHub},
     views::{
+        cutter::{self, CutterProps},
         library::{self, LibraryProps},
+        overlay::{self, OverlayProps},
         settings::{self, PresetEdit, SettingsProps},
     },
 };
@@ -55,11 +59,60 @@ pub enum SettingsSection {
     Autostart,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScaleChoice {
+    Original,
+    P1080,
+    P720,
+    P480,
+}
+
+impl ScaleChoice {
+    fn to_target(self) -> Option<ScaleTarget> {
+        match self {
+            Self::Original => None,
+            Self::P1080 => Some(ScaleTarget {
+                width: 1920,
+                height: 1080,
+            }),
+            Self::P720 => Some(ScaleTarget {
+                width: 1280,
+                height: 720,
+            }),
+            Self::P480 => Some(ScaleTarget {
+                width: 854,
+                height: 480,
+            }),
+        }
+    }
+}
+
+struct OverlayUi {
+    title: String,
+    selected_tag_ids: Vec<String>,
+    seconds: u64,
+    status: String,
+}
+
+struct CutterUi {
+    clip_id: String,
+    clip_name: String,
+    duration: f64,
+    name: String,
+    ranges: Vec<(String, String)>,
+    overwrite: bool,
+    scale: ScaleChoice,
+    busy: bool,
+    status: String,
+    encoder_hint: String,
+}
+
 struct Easyclipper {
     config: AppConfig,
     draft: AppConfig,
     preset_edits: Vec<PresetEdit>,
     replay_seconds_text: String,
+    quick_action_hotkey_text: String,
     lock: Arc<ClipLock>,
     hotkeys: Option<HotkeyHub>,
     tray: Option<TrayHub>,
@@ -75,7 +128,11 @@ struct Easyclipper {
     settings_section: SettingsSection,
     main_id: Option<window::Id>,
     toast_id: Option<window::Id>,
+    overlay_id: Option<window::Id>,
+    cutter_id: Option<window::Id>,
     toast: Option<ToastState>,
+    overlay: Option<OverlayUi>,
+    cutter: Option<CutterUi>,
     status: String,
 }
 
@@ -106,6 +163,8 @@ pub enum Message {
     ShowSettings,
     MainOpened(window::Id),
     ToastOpened(window::Id),
+    OverlayOpened(window::Id),
+    CutterOpened(window::Id),
     WindowClosed(window::Id),
     DismissToast,
     Quit,
@@ -132,6 +191,7 @@ pub enum Message {
     DraftAutostart(bool),
     DraftPresetSeconds(usize, String),
     DraftPresetHotkey(usize, String),
+    DraftQuickActionHotkey(String),
     AddPresetRow,
     RemoveLastPreset,
     NewTagDraft(String),
@@ -141,6 +201,38 @@ pub enum Message {
     LaunchObs,
     ApplyObsHooks,
     ObsHooksDone(Result<(), String>),
+    // Overlay
+    OpenOverlay,
+    CloseOverlay,
+    OverlayTitle(String),
+    OverlayPickSeconds(u64),
+    OverlayToggleTag(String),
+    OverlayClip,
+    OverlayClipFinished(Result<ClipOutcome, String>),
+    WindowKey(window::Id, OverlayKey),
+    // Cutter
+    OpenCutter,
+    CloseCutter,
+    CutterName(String),
+    CutterOverwrite(bool),
+    CutterScale(ScaleChoice),
+    CutterRangeStart(usize, String),
+    CutterRangeEnd(usize, String),
+    CutterAddRange,
+    CutterRemoveRange(usize),
+    CutterSave,
+    CutterExportGif,
+    CutterJobFinished(Result<CutterOutcome, String>),
+    CutterGifFinished(Result<PathBuf, String>),
+    ThumbRefreshFinished(Result<(), String>),
+    EncoderHint(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverlayKey {
+    Escape,
+    Enter,
+    Digit(u8),
 }
 
 #[derive(Debug, Clone)]
@@ -150,6 +242,16 @@ pub struct ClipOutcome {
     pub t_poll_ms: u128,
     pub t_trim_ms: u128,
     pub duration_seconds: Option<f64>,
+    pub title: Option<String>,
+    pub tag_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CutterOutcome {
+    pub clip_id: String,
+    pub encoder: String,
+    pub duration_secs: f64,
+    pub overwrite: bool,
 }
 
 impl Easyclipper {
@@ -223,6 +325,10 @@ impl Easyclipper {
             .obs_replay_seconds
             .map(|s| s.to_string())
             .unwrap_or_default();
+        let quick_action_hotkey_text = config
+            .quick_action_hotkey
+            .clone()
+            .unwrap_or_default();
 
         let (main_id, open) = window::open(main_settings());
         let paths_for_scan = paths.clone();
@@ -233,6 +339,7 @@ impl Easyclipper {
                 config,
                 preset_edits,
                 replay_seconds_text,
+                quick_action_hotkey_text,
                 lock: Arc::new(ClipLock::new()),
                 hotkeys,
                 tray,
@@ -248,7 +355,11 @@ impl Easyclipper {
                 settings_section: SettingsSection::Obs,
                 main_id: Some(main_id),
                 toast_id: None,
+                overlay_id: None,
+                cutter_id: None,
                 toast: None,
+                overlay: None,
+                cutter: None,
                 status,
             },
             Task::batch([
@@ -272,6 +383,10 @@ impl Easyclipper {
     fn title(&self, id: window::Id) -> String {
         if Some(id) == self.toast_id {
             "Easyclipper".into()
+        } else if Some(id) == self.overlay_id {
+            "Schnellaktion".into()
+        } else if Some(id) == self.cutter_id {
+            "Zuschneiden".into()
         } else {
             "Easyclipper".into()
         }
@@ -284,14 +399,37 @@ impl Easyclipper {
     fn subscription(&self) -> Subscription<Message> {
         let poll = time::every(Duration::from_millis(50)).map(|_| Message::PollOs);
         let closed = window::close_events().map(Message::WindowClosed);
-        Subscription::batch([poll, closed])
+        let keys = event::listen_with(|event, status, id| {
+            if status == event::Status::Captured {
+                return None;
+            }
+            let key = match event {
+                Event::Keyboard(keyboard::Event::KeyPressed { key, .. }) => match key.as_ref() {
+                    keyboard::Key::Named(keyboard::key::Named::Escape) => OverlayKey::Escape,
+                    keyboard::Key::Named(keyboard::key::Named::Enter) => OverlayKey::Enter,
+                    keyboard::Key::Character(c) => {
+                        let d = c.chars().next()?;
+                        if d.is_ascii_digit() {
+                            OverlayKey::Digit(d as u8 - b'0')
+                        } else {
+                            return None;
+                        }
+                    }
+                    _ => return None,
+                },
+                _ => return None,
+            };
+            Some(Message::WindowKey(id, key))
+        });
+
+        Subscription::batch([poll, closed, keys])
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::PollOs => self.poll_os(),
-            Message::Clip(seconds) => self.start_clip(seconds),
-            Message::ClipFinished(result) => self.on_clip_finished(result),
+            Message::Clip(seconds) => self.start_clip(seconds, None, Vec::new()),
+            Message::ClipFinished(result) => self.on_clip_finished(result, false),
             Message::ImportFinished(result) => {
                 match result {
                     Ok(Some(clip)) => {
@@ -345,6 +483,14 @@ impl Easyclipper {
                 self.toast_id = Some(id);
                 Task::none()
             }
+            Message::OverlayOpened(id) => {
+                self.overlay_id = Some(id);
+                Task::none()
+            }
+            Message::CutterOpened(id) => {
+                self.cutter_id = Some(id);
+                Task::none()
+            }
             Message::WindowClosed(id) => {
                 if Some(id) == self.main_id {
                     self.main_id = None;
@@ -352,6 +498,14 @@ impl Easyclipper {
                 if Some(id) == self.toast_id {
                     self.toast_id = None;
                     self.toast = None;
+                }
+                if Some(id) == self.overlay_id {
+                    self.overlay_id = None;
+                    self.overlay = None;
+                }
+                if Some(id) == self.cutter_id {
+                    self.cutter_id = None;
+                    self.cutter = None;
                 }
                 Task::none()
             }
@@ -450,6 +604,10 @@ impl Easyclipper {
                 }
                 Task::none()
             }
+            Message::DraftQuickActionHotkey(v) => {
+                self.quick_action_hotkey_text = v;
+                Task::none()
+            }
             Message::AddPresetRow => {
                 if self.preset_edits.len() < 6 {
                     self.preset_edits.push(PresetEdit {
@@ -522,12 +680,176 @@ impl Easyclipper {
                 }
                 Task::none()
             }
+            Message::OpenOverlay => self.open_overlay(),
+            Message::CloseOverlay => self.close_overlay(),
+            Message::OverlayTitle(v) => {
+                if let Some(o) = &mut self.overlay {
+                    o.title = v;
+                }
+                Task::none()
+            }
+            Message::OverlayPickSeconds(s) => {
+                if let Some(o) = &mut self.overlay {
+                    o.seconds = s;
+                }
+                Task::none()
+            }
+            Message::OverlayToggleTag(tag_id) => {
+                if let Some(o) = &mut self.overlay {
+                    if let Some(pos) = o.selected_tag_ids.iter().position(|t| t == &tag_id) {
+                        o.selected_tag_ids.remove(pos);
+                    } else {
+                        o.selected_tag_ids.push(tag_id);
+                    }
+                }
+                Task::none()
+            }
+            Message::OverlayClip => self.start_overlay_clip(),
+            Message::OverlayClipFinished(result) => self.on_clip_finished(result, true),
+            Message::WindowKey(id, key) => {
+                if Some(id) == self.overlay_id {
+                    match key {
+                        OverlayKey::Escape => return self.close_overlay(),
+                        OverlayKey::Enter => return self.start_overlay_clip(),
+                        OverlayKey::Digit(d) if (1..=9).contains(&d) => {
+                            let idx = (d as usize).saturating_sub(1);
+                            if let Some(preset) = self.config.clip_presets.get(idx) {
+                                if let Some(o) = &mut self.overlay {
+                                    o.seconds = preset.seconds;
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                } else if Some(id) == self.cutter_id {
+                    if matches!(key, OverlayKey::Escape) {
+                        return self.close_cutter();
+                    }
+                }
+                Task::none()
+            }
+            Message::OpenCutter => self.open_cutter(),
+            Message::CloseCutter => self.close_cutter(),
+            Message::CutterName(v) => {
+                if let Some(c) = &mut self.cutter {
+                    c.name = v;
+                }
+                Task::none()
+            }
+            Message::CutterOverwrite(v) => {
+                if let Some(c) = &mut self.cutter {
+                    c.overwrite = v;
+                }
+                Task::none()
+            }
+            Message::CutterScale(v) => {
+                if let Some(c) = &mut self.cutter {
+                    c.scale = v;
+                }
+                Task::none()
+            }
+            Message::CutterRangeStart(i, v) => {
+                if let Some(c) = &mut self.cutter {
+                    if let Some(r) = c.ranges.get_mut(i) {
+                        r.0 = v;
+                    }
+                }
+                Task::none()
+            }
+            Message::CutterRangeEnd(i, v) => {
+                if let Some(c) = &mut self.cutter {
+                    if let Some(r) = c.ranges.get_mut(i) {
+                        r.1 = v;
+                    }
+                }
+                Task::none()
+            }
+            Message::CutterAddRange => {
+                if let Some(c) = &mut self.cutter {
+                    let start = c
+                        .ranges
+                        .last()
+                        .and_then(|(_, e)| e.parse::<f64>().ok())
+                        .unwrap_or(0.0);
+                    let end = (start + 5.0).min(c.duration);
+                    c.ranges
+                        .push((format!("{start:.1}"), format!("{end:.1}")));
+                }
+                Task::none()
+            }
+            Message::CutterRemoveRange(i) => {
+                if let Some(c) = &mut self.cutter {
+                    if c.ranges.len() > 1 && i < c.ranges.len() {
+                        c.ranges.remove(i);
+                    }
+                }
+                Task::none()
+            }
+            Message::CutterSave => self.start_cutter_save(),
+            Message::CutterExportGif => self.start_cutter_gif(),
+            Message::CutterJobFinished(result) => self.on_cutter_finished(result),
+            Message::CutterGifFinished(result) => {
+                if let Some(c) = &mut self.cutter {
+                    c.busy = false;
+                    match result {
+                        Ok(path) => {
+                            c.status = format!("GIF gespeichert: {}", path.display());
+                            self.status = c.status.clone();
+                        }
+                        Err(err) => {
+                            c.status = err.clone();
+                            self.status = err;
+                        }
+                    }
+                }
+                Task::none()
+            }
+            Message::ThumbRefreshFinished(result) => {
+                if let Err(err) = result {
+                    warn!(error = %err, "thumbnail refresh failed");
+                }
+                self.reload_library();
+                Task::none()
+            }
+            Message::EncoderHint(hint) => {
+                if let Some(c) = &mut self.cutter {
+                    c.encoder_hint = hint;
+                }
+                Task::none()
+            }
         }
     }
 
     fn view(&self, id: window::Id) -> Element<'_, Message> {
         if Some(id) == self.toast_id {
             return self.view_toast();
+        }
+        if Some(id) == self.overlay_id {
+            if let Some(o) = &self.overlay {
+                return overlay::view(OverlayProps {
+                    title: &o.title,
+                    presets: &self.config.clip_presets,
+                    selected_seconds: o.seconds,
+                    tags: &self.tags,
+                    selected_tag_ids: &o.selected_tag_ids,
+                    status: &o.status,
+                });
+            }
+        }
+        if Some(id) == self.cutter_id {
+            if let Some(c) = &self.cutter {
+                return cutter::view(CutterProps {
+                    clip_name: &c.clip_name,
+                    duration: c.duration,
+                    name: &c.name,
+                    ranges: &c.ranges,
+                    overwrite: c.overwrite,
+                    scale: c.scale,
+                    busy: c.busy,
+                    status: &c.status,
+                    encoder_hint: &c.encoder_hint,
+                });
+            }
         }
         match self.tab {
             MainTab::Library => library::view(LibraryProps {
@@ -547,6 +869,7 @@ impl Easyclipper {
                 status: &self.status,
                 preset_edits: &self.preset_edits,
                 replay_seconds_text: &self.replay_seconds_text,
+                quick_action_hotkey: &self.quick_action_hotkey_text,
             }),
         }
     }
@@ -595,6 +918,7 @@ impl Easyclipper {
             if let Some(action) = tray.try_recv_action() {
                 return match action {
                     TrayAction::Clip(seconds) => Task::done(Message::Clip(seconds)),
+                    TrayAction::ShowOverlay => Task::done(Message::OpenOverlay),
                     TrayAction::ShowLibrary => Task::done(Message::ShowLibrary),
                     TrayAction::ShowSettings => Task::done(Message::ShowSettings),
                     TrayAction::Quit => Task::done(Message::Quit),
@@ -605,6 +929,9 @@ impl Easyclipper {
         if let Ok(event) = GlobalHotKeyEvent::receiver().try_recv() {
             if event.state == HotKeyState::Pressed {
                 if let Some(hub) = &self.hotkeys {
+                    if hub.is_overlay(event.id) {
+                        return Task::done(Message::OpenOverlay);
+                    }
                     if let Some(seconds) = hub.seconds_for(event.id) {
                         return Task::done(Message::Clip(seconds));
                     }
@@ -638,7 +965,12 @@ impl Easyclipper {
         self.tags = list_tags().unwrap_or_default();
     }
 
-    fn start_clip(&mut self, seconds: u64) -> Task<Message> {
+    fn start_clip(
+        &mut self,
+        seconds: u64,
+        title: Option<String>,
+        tag_ids: Vec<String>,
+    ) -> Task<Message> {
         if !self.lock.try_acquire() {
             return self.show_toast(
                 "Clip läuft bereits".into(),
@@ -648,10 +980,51 @@ impl Easyclipper {
         }
         self.status = format!("Clip {seconds}s gestartet…");
         let config = self.config.clone();
-        Task::perform(run_clip_job(config, seconds), Message::ClipFinished)
+        Task::perform(
+            run_clip_job(config, seconds, title, tag_ids),
+            Message::ClipFinished,
+        )
     }
 
-    fn on_clip_finished(&mut self, result: Result<ClipOutcome, String>) -> Task<Message> {
+    fn start_overlay_clip(&mut self) -> Task<Message> {
+        let Some(o) = &self.overlay else {
+            return Task::none();
+        };
+        let seconds = o.seconds;
+        let title = {
+            let t = o.title.trim();
+            if t.is_empty() {
+                None
+            } else {
+                Some(t.to_string())
+            }
+        };
+        let tags = o.selected_tag_ids.clone();
+        if let Some(o) = &mut self.overlay {
+            o.status = format!("Speichere {seconds}s…");
+        }
+        if !self.lock.try_acquire() {
+            if let Some(o) = &mut self.overlay {
+                o.status = "Clip läuft bereits".into();
+            }
+            return self.show_toast(
+                "Clip läuft bereits".into(),
+                "Bitte warten…".into(),
+                ToastKind::Info,
+            );
+        }
+        let config = self.config.clone();
+        Task::perform(
+            run_clip_job(config, seconds, title, tags),
+            Message::OverlayClipFinished,
+        )
+    }
+
+    fn on_clip_finished(
+        &mut self,
+        result: Result<ClipOutcome, String>,
+        from_overlay: bool,
+    ) -> Task<Message> {
         self.lock.release();
         match result {
             Ok(outcome) => {
@@ -663,9 +1036,16 @@ impl Easyclipper {
                     outcome.t_trim_ms
                 );
                 info!("{}", self.status);
+                if from_overlay {
+                    if let Some(o) = &mut self.overlay {
+                        o.status = "Gespeichert".into();
+                    }
+                }
                 let paths = self.library_paths();
                 let path = outcome.path.clone();
                 let duration = outcome.duration_seconds;
+                let title = outcome.title.clone();
+                let tag_ids = outcome.tag_ids.clone();
                 let toast = self.show_toast(
                     "Clip gespeichert".into(),
                     format!(
@@ -679,25 +1059,49 @@ impl Easyclipper {
                 );
                 let import = Task::perform(
                     async move {
-                        import_clip_from_file(
+                        let named = title.as_ref().is_some_and(|t| !t.trim().is_empty());
+                        let record = import_clip_from_file(
                             &paths,
                             &path,
                             ImportOptions {
                                 duration_seconds: duration,
-                                named_by_user: false,
+                                named_by_user: named,
+                                tag_ids: tag_ids.clone(),
                                 ..ImportOptions::default()
                             },
                         )
                         .await
-                        .map_err(|e| e.to_string())
+                        .map_err(|e| e.to_string())?;
+                        if let (Some(mut rec), Some(t)) = (record.clone(), title) {
+                            let t = t.trim();
+                            if !t.is_empty() {
+                                rec = rename_clip(&paths, &rec.id, t).map_err(|e| e.to_string())?;
+                            }
+                            if !tag_ids.is_empty() {
+                                let _ = set_clip_tags(&paths, &rec.id, &tag_ids);
+                            }
+                            Ok(Some(rec))
+                        } else {
+                            Ok(record)
+                        }
                     },
                     Message::ImportFinished,
                 );
-                Task::batch([toast, import])
+                let close = if from_overlay {
+                    self.close_overlay()
+                } else {
+                    Task::none()
+                };
+                Task::batch([toast, import, close])
             }
             Err(err) => {
                 self.status = format!("Fehler: {err}");
                 error!("{err}");
+                if from_overlay {
+                    if let Some(o) = &mut self.overlay {
+                        o.status = err.clone();
+                    }
+                }
                 self.show_toast("Clip fehlgeschlagen".into(), err, ToastKind::Error)
             }
         }
@@ -710,6 +1114,236 @@ impl Easyclipper {
         let (id, open) = window::open(main_settings());
         self.main_id = Some(id);
         open.map(Message::MainOpened)
+    }
+
+    fn open_overlay(&mut self) -> Task<Message> {
+        let seconds = self
+            .config
+            .clip_presets
+            .first()
+            .map(|p| p.seconds)
+            .unwrap_or(30);
+        self.overlay = Some(OverlayUi {
+            title: String::new(),
+            selected_tag_ids: Vec::new(),
+            seconds,
+            status: "Bereit".into(),
+        });
+        if self.overlay_id.is_some() {
+            return Task::none();
+        }
+        let (id, open) = window::open(overlay_settings());
+        self.overlay_id = Some(id);
+        open.map(Message::OverlayOpened)
+    }
+
+    fn close_overlay(&mut self) -> Task<Message> {
+        self.overlay = None;
+        if let Some(id) = self.overlay_id.take() {
+            window::close(id)
+        } else {
+            Task::none()
+        }
+    }
+
+    fn open_cutter(&mut self) -> Task<Message> {
+        let Some(clip) = self.selected_clip().cloned() else {
+            self.status = "Bitte zuerst einen Clip auswählen.".into();
+            return Task::none();
+        };
+        let duration = clip.duration_seconds.unwrap_or(0.0).max(0.0);
+        let end = if duration > 0.2 {
+            duration
+        } else {
+            5.0
+        };
+        self.cutter = Some(CutterUi {
+            clip_id: clip.id.clone(),
+            clip_name: clip.name.clone(),
+            duration,
+            name: clip.name.clone(),
+            ranges: vec![("0.0".into(), format!("{end:.1}"))],
+            overwrite: false,
+            scale: ScaleChoice::Original,
+            busy: false,
+            status: "Bereiche festlegen, dann Speichern.".into(),
+            encoder_hint: "…".into(),
+        });
+        let detect = Task::perform(
+            async {
+                let tools = FfmpegTools::default();
+                detect_video_encoder(&tools)
+                    .await
+                    .map(|e| e.ffmpeg_name().to_string())
+                    .unwrap_or_else(|_| "libx264".into())
+            },
+            Message::EncoderHint,
+        );
+        if self.cutter_id.is_some() {
+            return detect;
+        }
+        let (id, open) = window::open(cutter_settings());
+        self.cutter_id = Some(id);
+        Task::batch([open.map(Message::CutterOpened), detect])
+    }
+
+    fn close_cutter(&mut self) -> Task<Message> {
+        self.cutter = None;
+        if let Some(id) = self.cutter_id.take() {
+            window::close(id)
+        } else {
+            Task::none()
+        }
+    }
+
+    fn parse_cutter_ranges(&self) -> Result<Vec<CutRange>, String> {
+        let c = self
+            .cutter
+            .as_ref()
+            .ok_or_else(|| "Cutter nicht geöffnet.".to_string())?;
+        let mut ranges = Vec::new();
+        for (i, (s, e)) in c.ranges.iter().enumerate() {
+            let start: f64 = s
+                .trim()
+                .parse()
+                .map_err(|_| format!("Ungültiger Start in Bereich {}", i + 1))?;
+            let end: f64 = e
+                .trim()
+                .parse()
+                .map_err(|_| format!("Ungültiges Ende in Bereich {}", i + 1))?;
+            ranges.push(CutRange { start, end });
+        }
+        Ok(ranges)
+    }
+
+    fn start_cutter_save(&mut self) -> Task<Message> {
+        let ranges = match self.parse_cutter_ranges() {
+            Ok(r) => r,
+            Err(err) => {
+                if let Some(c) = &mut self.cutter {
+                    c.status = err;
+                }
+                return Task::none();
+            }
+        };
+        let Some(c) = &mut self.cutter else {
+            return Task::none();
+        };
+        if c.busy {
+            return Task::none();
+        }
+        c.busy = true;
+        c.status = "Accurate-Encode läuft…".into();
+        let clip_id = c.clip_id.clone();
+        let overwrite = c.overwrite;
+        let scale = c.scale.to_target();
+        let name = {
+            let n = c.name.trim();
+            if n.is_empty() {
+                None
+            } else {
+                Some(n.to_string())
+            }
+        };
+        let paths = self.library_paths();
+        Task::perform(
+            async move {
+                let result = if overwrite {
+                    cut_overwrite(&paths, &clip_id, &ranges, scale, name.as_deref()).await
+                } else {
+                    cut_to_new_file(&paths, &clip_id, &ranges, scale, name.as_deref()).await
+                }
+                .map_err(|e| e.to_string())?;
+                Ok(CutterOutcome {
+                    clip_id: result.clip.id,
+                    encoder: result.encoder.ffmpeg_name().to_string(),
+                    duration_secs: result.duration_secs,
+                    overwrite,
+                })
+            },
+            Message::CutterJobFinished,
+        )
+    }
+
+    fn start_cutter_gif(&mut self) -> Task<Message> {
+        let ranges = match self.parse_cutter_ranges() {
+            Ok(r) => r,
+            Err(err) => {
+                if let Some(c) = &mut self.cutter {
+                    c.status = err;
+                }
+                return Task::none();
+            }
+        };
+        let Some(c) = &mut self.cutter else {
+            return Task::none();
+        };
+        if c.busy {
+            return Task::none();
+        }
+        c.busy = true;
+        c.status = "GIF wird erstellt…".into();
+        let clip_id = c.clip_id.clone();
+        let paths = self.library_paths();
+        Task::perform(
+            async move {
+                export_gif_for_clip(&paths, &clip_id, &ranges)
+                    .await
+                    .map_err(|e| e.to_string())
+            },
+            Message::CutterGifFinished,
+        )
+    }
+
+    fn on_cutter_finished(&mut self, result: Result<CutterOutcome, String>) -> Task<Message> {
+        match result {
+            Ok(outcome) => {
+                if let Some(c) = &mut self.cutter {
+                    c.busy = false;
+                    c.status = format!(
+                        "Fertig · {:.1}s · {} · {}",
+                        outcome.duration_secs,
+                        outcome.encoder,
+                        if outcome.overwrite {
+                            "überschrieben"
+                        } else {
+                            "neue Datei"
+                        }
+                    );
+                    c.encoder_hint = outcome.encoder.clone();
+                }
+                self.reload_library();
+                self.status = format!(
+                    "Schnitt OK ({}) {:.1}s",
+                    outcome.encoder, outcome.duration_secs
+                );
+                let toast = self.show_toast(
+                    "Schnitt gespeichert".into(),
+                    format!("{} · {:.1}s", outcome.encoder, outcome.duration_secs),
+                    ToastKind::Ok,
+                );
+                let paths = self.library_paths();
+                let clip_id = outcome.clip_id;
+                let thumb = Task::perform(
+                    async move {
+                        refresh_clip_thumbnail(&paths, &clip_id)
+                            .await
+                            .map(|_| ())
+                            .map_err(|e| e.to_string())
+                    },
+                    Message::ThumbRefreshFinished,
+                );
+                Task::batch([toast, thumb])
+            }
+            Err(err) => {
+                if let Some(c) = &mut self.cutter {
+                    c.busy = false;
+                    c.status = err.clone();
+                }
+                self.status = err.clone();
+                self.show_toast("Schnitt fehlgeschlagen".into(), err, ToastKind::Error)
+            }
+        }
     }
 
     fn show_toast(&mut self, title: String, body: String, kind: ToastKind) -> Task<Message> {
@@ -829,17 +1463,20 @@ impl Easyclipper {
             presets.push(ClipPreset { seconds, hotkey });
         }
         self.draft.clip_presets = presets;
+        let qa = self.quick_action_hotkey_text.trim();
+        self.draft.quick_action_hotkey = if qa.is_empty() {
+            None
+        } else {
+            Some(qa.to_string())
+        };
         match self.draft.save() {
             Ok(()) => {
-                let output_changed =
-                    self.config.clip_output_dir != self.draft.clip_output_dir;
+                let output_changed = self.config.clip_output_dir != self.draft.clip_output_dir;
                 self.config = self.draft.clone();
                 self.hotkeys = HotkeyHub::register(&self.config).ok();
                 if output_changed {
-                    self.watcher =
-                        FolderWatcher::start(self.config.output_dir().as_path()).ok();
+                    self.watcher = FolderWatcher::start(self.config.output_dir().as_path()).ok();
                 }
-                // Recreate tray with new presets.
                 self.tray = TrayHub::create(&self.config).ok();
                 self.status = "Einstellungen gespeichert".into();
             }
@@ -872,13 +1509,41 @@ fn toast_settings() -> window::Settings {
     }
 }
 
+fn overlay_settings() -> window::Settings {
+    window::Settings {
+        size: iced::Size::new(420.0, 360.0),
+        position: window::Position::Centered,
+        resizable: false,
+        decorations: false,
+        level: window::Level::AlwaysOnTop,
+        exit_on_close_request: true,
+        ..window::Settings::default()
+    }
+}
+
+fn cutter_settings() -> window::Settings {
+    window::Settings {
+        size: iced::Size::new(720.0, 520.0),
+        resizable: true,
+        decorations: true,
+        level: window::Level::Normal,
+        exit_on_close_request: true,
+        ..window::Settings::default()
+    }
+}
+
 fn file_name(path: &PathBuf) -> String {
     path.file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string())
 }
 
-async fn run_clip_job(config: AppConfig, seconds: u64) -> Result<ClipOutcome, String> {
+async fn run_clip_job(
+    config: AppConfig,
+    seconds: u64,
+    title: Option<String>,
+    tag_ids: Vec<String>,
+) -> Result<ClipOutcome, String> {
     let endpoint = config.obs_endpoint().map_err(|e| e.to_string())?;
     let session = ObsSession::connect(endpoint)
         .await
@@ -905,5 +1570,7 @@ async fn run_clip_job(config: AppConfig, seconds: u64) -> Result<ClipOutcome, St
         t_poll_ms: result.timings.t_poll.as_millis(),
         t_trim_ms: result.timings.t_trim.as_millis(),
         duration_seconds: Some(result.trimmed_duration_secs),
+        title,
+        tag_ids,
     })
 }

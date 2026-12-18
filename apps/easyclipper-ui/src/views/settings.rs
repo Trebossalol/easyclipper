@@ -16,6 +16,7 @@ pub struct SettingsProps<'a> {
     pub status: &'a str,
     pub preset_edits: &'a [PresetEdit],
     pub replay_seconds_text: &'a str,
+    pub quick_action_hotkey: &'a str,
 }
 
 #[derive(Debug, Clone)]
@@ -52,7 +53,9 @@ pub fn view(props: SettingsProps<'_>) -> Element<'_, Message> {
     let body: Element<'_, Message> = match props.section {
         SettingsSection::Obs => obs_panel(props.draft, props.replay_seconds_text),
         SettingsSection::Storage => storage_panel(props.draft),
-        SettingsSection::Presets => presets_panel(props.preset_edits),
+        SettingsSection::Presets => {
+            presets_panel(props.preset_edits, props.draft, props.quick_action_hotkey)
+        }
         SettingsSection::Tags => tags_panel(props.tags, props.new_tag),
         SettingsSection::Autostart => autostart_panel(props.draft),
     };
@@ -131,10 +134,27 @@ fn storage_panel(draft: &AppConfig) -> Element<'_, Message> {
     .into()
 }
 
-fn presets_panel(edits: &[PresetEdit]) -> Element<'_, Message> {
+fn presets_panel<'a>(
+    edits: &'a [PresetEdit],
+    draft: &'a AppConfig,
+    quick_action_hotkey: &'a str,
+) -> Element<'a, Message> {
     let mut col = column![
         text("Clip-Presets / Hotkeys").size(16),
         text("Hotkey-Syntax: Ctrl+Shift+Digit1 (global-hotkey). Leer = keine Hotkey.").size(12),
+        labeled_input(
+            "Schnellaktion-Overlay-Hotkey",
+            quick_action_hotkey,
+            Message::DraftQuickActionHotkey,
+        ),
+        text(format!(
+            "Aktuell in config: {}",
+            draft
+                .quick_action_hotkey
+                .as_deref()
+                .unwrap_or("(keine)")
+        ))
+        .size(12),
     ]
     .spacing(8);
 

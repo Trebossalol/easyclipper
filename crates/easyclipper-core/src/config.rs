@@ -68,7 +68,7 @@ impl Default for AppConfig {
             clip_output_dir: default_output_dir_string(),
             autostart: false,
             check_for_updates: true,
-            quick_action_hotkey: None,
+            quick_action_hotkey: Some("Ctrl+Shift+Space".into()),
             clip_presets: default_presets(),
         }
     }

@@ -1,7 +1,15 @@
 //! ffmpeg / ffprobe helpers for Easyclipper.
 //!
-//! Milestone 1 focuses on the **Fast** path: stream-copy trim of the last N
-//! seconds (keyframe-aligned). Accurate re-encode lands in later milestones.
+//! Fast path: stream-copy trim. Accurate path: re-encode cuts / GIF / downscale.
+
+mod accurate;
+mod encoder;
+
+pub use accurate::{
+    AccurateCutResult, CutRange, DEFAULT_ACCURATE_CRF, MAX_GIF_KEEP_SECONDS, MIN_CUT_RANGE_SECONDS,
+    ScaleTarget, normalize_ranges,
+};
+pub use encoder::{VideoEncoder, detect_video_encoder};
 
 use std::{
     path::{Path, PathBuf},
@@ -359,6 +367,10 @@ fn ensure_exists(path: &Path, err: impl FnOnce(PathBuf) -> FfmpegError) -> Resul
 }
 
 fn command_failed(program: &str, output: &std::process::Output) -> FfmpegError {
+    command_failed_pub(program, output)
+}
+
+pub(crate) fn command_failed_pub(program: &str, output: &std::process::Output) -> FfmpegError {
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
     FfmpegError::CommandFailed {
         program: program.to_string(),
