@@ -1,0 +1,21 @@
+[package]
+name = "easyclipper-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "OBS WebSocket + Fast clip pipeline for Easyclipper (UI-agnostic)"
+
+[dependencies]
+easyclipper-ffmpeg = { workspace = true }
+futures-util = { workspace = true }
+notify = { workspace = true }
+obws = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
