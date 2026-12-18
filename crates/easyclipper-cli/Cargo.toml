@@ -1,0 +1,20 @@
+[package]
+name = "easyclipper-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Headless Easyclipper CLI (Fast clip path)"
+
+[[bin]]
+name = "easyclipper"
+path = "src/main.rs"
+
+[dependencies]
+easyclipper-core = { workspace = true }
+easyclipper-ffmpeg = { workspace = true }
+anyhow = { workspace = true }
+clap = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
