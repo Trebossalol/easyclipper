@@ -21,4 +21,4 @@ Tray: Bibliothek / Einstellungen / Clip-Presets / Beenden.
 
 ## Out of scope
 
-Cutter / GIF / downscale (M4). Real Windows autostart registration (M5 packaging).
+Cutter / GIF / downscale: [overlay-cutter.md](overlay-cutter.md). Windows packaging / autostart / migration: [packaging.md](packaging.md).

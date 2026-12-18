@@ -7,12 +7,13 @@ use std::{
 };
 
 use easyclipper_core::{
-    AppConfig, ClipLock, ClipOptions, ClipPreset, ClipRecord, FolderWatcher, ImportOptions,
-    LibraryPaths, ObsSession, TagRecord, WaitConfig, WatchEvent, app_data_dir, config_path,
+    APP_VERSION, AppConfig, ClipLock, ClipOptions, ClipPreset, ClipRecord, DEFAULT_RELEASES_REPO,
+    FolderWatcher, ImportOptions, LibraryPaths, ObsSession, TagRecord, UpdateCheckResult,
+    WaitConfig, WatchEvent, app_data_dir, apply_autostart, check_github_releases, config_path,
     create_tag, cut_overwrite, cut_to_new_file, delete_clip, delete_tag_and_detach,
-    export_gif_for_clip, import_clip_from_file, launch_obs, list_clips, list_tags, open_path,
-    refresh_clip_thumbnail, remove_clip_by_file_path, rename_clip, reveal_path, save_and_trim,
-    scan_and_import, set_clip_tags,
+    export_gif_for_clip, import_clip_from_file, launch_obs, list_clips, list_tags,
+    migrate_from_easyclip_if_needed, open_path, refresh_clip_thumbnail, remove_clip_by_file_path,
+    rename_clip, reveal_path, save_and_trim, scan_and_import, set_clip_tags,
 };
 use easyclipper_ffmpeg::{CutRange, FfmpegTools, ScaleTarget, detect_video_encoder};
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
@@ -134,6 +135,7 @@ struct Easyclipper {
     overlay: Option<OverlayUi>,
     cutter: Option<CutterUi>,
     status: String,
+    update_note: String,
 }
 
 #[derive(Debug, Clone)]
@@ -226,6 +228,8 @@ pub enum Message {
     CutterGifFinished(Result<PathBuf, String>),
     ThumbRefreshFinished(Result<(), String>),
     EncoderHint(String),
+    CheckUpdates,
+    UpdateCheckFinished(UpdateCheckResult),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,6 +262,21 @@ impl Easyclipper {
     fn boot() -> (Self, Task<Message>) {
         let mut boot_errors = Vec::new();
 
+        match migrate_from_easyclip_if_needed() {
+            Ok(report) if report.migrated => {
+                info!(files = ?report.copied_files, "EasyClip → EasyClipper migration done");
+            }
+            Ok(report) => {
+                if let Some(reason) = report.skipped_reason {
+                    info!(%reason, "migration skipped");
+                }
+            }
+            Err(err) => {
+                warn!(error = %err, "migration failed");
+                boot_errors.push(format!("migration: {err}"));
+            }
+        }
+
         let config = match AppConfig::load_or_init() {
             Ok(cfg) => {
                 info!(path = %config_path().display(), "config loaded");
@@ -270,6 +289,11 @@ impl Easyclipper {
                 AppConfig::default()
             }
         };
+
+        if let Err(err) = apply_autostart(config.autostart) {
+            warn!(error = %err, "autostart sync failed");
+            boot_errors.push(format!("autostart: {err}"));
+        }
 
         let hotkeys = match HotkeyHub::register(&config) {
             Ok(hub) => Some(hub),
@@ -332,6 +356,25 @@ impl Easyclipper {
 
         let (main_id, open) = window::open(main_settings());
         let paths_for_scan = paths.clone();
+        let check_updates = config.check_for_updates;
+
+        let mut boot_tasks = vec![
+            open.map(Message::MainOpened),
+            Task::perform(
+                async move {
+                    scan_and_import(&paths_for_scan)
+                        .await
+                        .map_err(|e| e.to_string())
+                },
+                Message::ScanFinished,
+            ),
+        ];
+        if check_updates {
+            boot_tasks.push(Task::perform(
+                async { check_github_releases(DEFAULT_RELEASES_REPO).await },
+                Message::UpdateCheckFinished,
+            ));
+        }
 
         (
             Self {
@@ -361,18 +404,9 @@ impl Easyclipper {
                 overlay: None,
                 cutter: None,
                 status,
+                update_note: format!("Version {APP_VERSION}"),
             },
-            Task::batch([
-                open.map(Message::MainOpened),
-                Task::perform(
-                    async move {
-                        scan_and_import(&paths_for_scan)
-                            .await
-                            .map_err(|e| e.to_string())
-                    },
-                    Message::ScanFinished,
-                ),
-            ]),
+            Task::batch(boot_tasks),
         )
     }
 
@@ -817,6 +851,24 @@ impl Easyclipper {
                 }
                 Task::none()
             }
+            Message::CheckUpdates => Task::perform(
+                async { check_github_releases(DEFAULT_RELEASES_REPO).await },
+                Message::UpdateCheckFinished,
+            ),
+            Message::UpdateCheckFinished(result) => {
+                self.update_note = result.note.clone();
+                if result.update_available {
+                    self.status = result.note.clone();
+                    return self.show_toast(
+                        "Update verfügbar".into(),
+                        result
+                            .latest
+                            .unwrap_or_else(|| "neue Version".into()),
+                        ToastKind::Info,
+                    );
+                }
+                Task::none()
+            }
         }
     }
 
@@ -870,6 +922,8 @@ impl Easyclipper {
                 preset_edits: &self.preset_edits,
                 replay_seconds_text: &self.replay_seconds_text,
                 quick_action_hotkey: &self.quick_action_hotkey_text,
+                update_note: &self.update_note,
+                app_version: APP_VERSION,
             }),
         }
     }
@@ -1472,13 +1526,27 @@ impl Easyclipper {
         match self.draft.save() {
             Ok(()) => {
                 let output_changed = self.config.clip_output_dir != self.draft.clip_output_dir;
+                let updates_on = self.draft.check_for_updates;
                 self.config = self.draft.clone();
                 self.hotkeys = HotkeyHub::register(&self.config).ok();
                 if output_changed {
                     self.watcher = FolderWatcher::start(self.config.output_dir().as_path()).ok();
                 }
                 self.tray = TrayHub::create(&self.config).ok();
-                self.status = "Einstellungen gespeichert".into();
+                match apply_autostart(self.config.autostart) {
+                    Ok(()) => {
+                        self.status = "Einstellungen gespeichert".into();
+                    }
+                    Err(err) => {
+                        self.status = format!("Gespeichert, Autostart-Fehler: {err}");
+                    }
+                }
+                if updates_on {
+                    return Task::perform(
+                        async { check_github_releases(DEFAULT_RELEASES_REPO).await },
+                        Message::UpdateCheckFinished,
+                    );
+                }
             }
             Err(err) => self.status = format!("Speichern fehlgeschlagen: {err}"),
         }

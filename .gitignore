@@ -1,4 +1,6 @@
 /target/
+/dist/
+/vendor/ffmpeg/
 **/*.rs.bk
 .idea/
 .vscode/

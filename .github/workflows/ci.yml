@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "cursor/**"]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.89"
+      - name: Install ffmpeg (tests)
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Test
+        run: cargo test --workspace

@@ -1,0 +1,76 @@
+name: Release (Windows)
+
+# Builds portable zip on windows-latest. NSIS/Inno installer requires Inno Setup
+# on the runner — optional job below when iscc is available via choco.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version tag without v (e.g. 0.1.0)"
+        required: false
+        default: "0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  windows-portable:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.89"
+          targets: x86_64-pc-windows-msvc
+      - name: Resolve version
+        id: ver
+        shell: bash
+        run: |
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${{ inputs.tag || '0.1.0' }}" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Fetch Windows ffmpeg
+        shell: pwsh
+        run: .\scripts\fetch-ffmpeg-windows.ps1
+      - name: Build release
+        run: cargo build -p easyclipper-cli -p easyclipper-ui --release
+      - name: Stage portable
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $stage = "dist\easyclipper-$v-windows-x64-portable"
+          New-Item -ItemType Directory -Force -Path "$stage\ffmpeg" | Out-Null
+          Copy-Item target\release\easyclipper.exe $stage
+          Copy-Item target\release\easyclipper-ui.exe $stage
+          Copy-Item vendor\ffmpeg\ffmpeg.exe "$stage\ffmpeg\"
+          Copy-Item vendor\ffmpeg\ffprobe.exe "$stage\ffmpeg\"
+          Copy-Item README.md $stage -ErrorAction SilentlyContinue
+          Copy-Item docs\packaging.md $stage -ErrorAction SilentlyContinue
+          Compress-Archive -Path "$stage\*" -DestinationPath "dist\easyclipper-$v-windows-x64-portable.zip"
+      - name: Install Inno Setup
+        run: choco install innosetup -y
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DMyAppVersion=$v packaging\windows\easyclipper.iss
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: easyclipper-windows-x64
+          path: |
+            dist/*.zip
+            dist/*-setup.exe
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.zip
+            dist/*-setup.exe
+          generate_release_notes: true
