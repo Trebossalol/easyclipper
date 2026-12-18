@@ -1,95 +1,129 @@
-# easyclipper
+# Easyclipper
 
-Pure-Rust rewrite of [Easy Clip](https://github.com/Trebossalol/easy-clip): save OBS Replay Buffer clips fast via **stream-copy** trim (not full x264 re-encode).
+Save clips from the OBS Replay Buffer quickly on Windows. Easyclipper asks OBS to dump the buffer, then trims the last N seconds with a **fast stream-copy** (no full re-encode for normal presets).
 
-**Milestones shipped in this tree**
-
-- **M1** — headless CLI + OBS WebSocket v5 + Fast trim  
-- **M2** — iced tray app, OS global hotkeys, `config.json`, confirm toast  
-- **M3** — clip library, tags, thumbnails, settings, folder watcher  
-- **M4** — quick-action overlay + Accurate cutter / GIF / HW encode  
-- **M5** — Windows packaging (bundled ffmpeg, portable + Inno setup, autostart, updates, EasyClip migration)
-
-**Windows-only v1.** Linux is best-effort for development (see [docs/tray-mvp.md](docs/tray-mvp.md)).
-
-## Fast vs Accurate
-
-| Mode | Used for | Method |
-|---|---|---|
-| **Fast** | Presets, hotkeys, CLI, quick overlay | `ffmpeg -c copy` (keyframe-aligned, ±GOP OK) |
-| **Accurate** | Cutter, downscale, GIF | Re-encode; HW (NVENC/AMF/QSV) or `libx264 veryfast` |
-
-Details: [docs/performance.md](docs/performance.md), [docs/latency.md](docs/latency.md).
-
-## Workspace
-
-```
-crates/
-  easyclipper-core/     # OBS, config, library, migration, autostart, updates
-  easyclipper-ffmpeg/   # probe, Fast trim, Accurate encode, GIF
-  easyclipper-cli/      # `easyclipper` CLI
-apps/
-  easyclipper-ui/       # iced tray daemon
-packaging/windows/      # Inno Setup script
-scripts/                # fetch ffmpeg + portable zip helpers
-docs/
-  packaging.md          # Windows install / CI notes (M5)
-  performance.md        # Fast vs Accurate
-  …
-```
+The desktop UI is **German-first**. Windows is the supported platform for v1.
 
 ## Requirements
 
-- Rust 1.92+ (edition 2021 workspace; needed by `tray-icon` / `muda`)
-- `ffmpeg` / `ffprobe` on `PATH`, **or** bundled next to the EXE (`ffmpeg/ffmpeg.exe` — see packaging)
-- OBS Studio with WebSocket (default `127.0.0.1:4455`) and **Replay Buffer** active
+- [OBS Studio](https://obsproject.com/) with:
+  - **Replay Buffer** enabled and running while you play
+  - **WebSocket** server enabled (Tools → WebSocket Server Settings; default `127.0.0.1:4455`)
+- **ffmpeg** / **ffprobe** — bundled next to the app in release packages, or available on your `PATH`
 
-## Build
+## Install
 
-```bash
-cargo build -p easyclipper-cli --release
-cargo build -p easyclipper-ui --release
-```
+When a release is published, download from [Releases](https://github.com/Trebossalol/easyclipper/releases):
+
+| Package | What you get |
+|---|---|
+| **Portable zip** | Unpack anywhere; run `easyclipper-ui.exe` |
+| **Setup installer** | Start Menu shortcut; optional Windows autostart |
+
+Both include `easyclipper-ui.exe` (tray app), `easyclipper.exe` (CLI), and a local `ffmpeg/` folder.
+
+Until a release exists, build from source (see below).
+
+## First run / OBS setup
+
+1. Start OBS and turn on the **Replay Buffer**.
+2. Confirm the WebSocket server is on (and note the password if you set one).
+3. Launch **Easyclipper** (`easyclipper-ui.exe`).
+4. On first launch it creates `%APPDATA%\EasyClipper\` and opens the status / settings UI.
+5. In **Einstellungen**, set the OBS WebSocket URL/password if needed, and choose where clips are saved (default `C:\Clips`).
+
+If you previously used [Easy Clip](https://github.com/Trebossalol/easy-clip), Easyclipper can copy `config.json`, library data, and thumbnails from `%APPDATA%\EasyClip\` once, when Easyclipper has no config yet.
+
+## Fast vs Accurate
+
+| Mode | When | Behavior |
+|---|---|---|
+| **Fast** | Presets, hotkeys, CLI, quick-action overlay | `ffmpeg` stream-copy (`-c copy`). Very quick; cuts are keyframe-aligned (often within about one OBS GOP, ~2 s). |
+| **Accurate** | Library cutter, downscale, GIF | Re-encodes for frame-accurate ranges. Uses hardware encode when available (NVENC / AMF / QSV), otherwise `libx264 veryfast`. |
+
+Use **Fast** for everyday “save the last 30 s / 60 s” clips. Use **Accurate** only when you need a precise cut in the cutter.
+
+## Hotkeys (defaults)
+
+| Action | Hotkey |
+|---|---|
+| Clip last **30 s** | `Ctrl+Shift+1` |
+| Clip last **60 s** | `Ctrl+Shift+2` |
+| Clip last **5 min** | `Ctrl+Shift+3` |
+| Clip last **10 min** | `Ctrl+Shift+4` |
+| Quick-action overlay | `Ctrl+Shift+Space` |
+
+Change lengths and bindings in **Einstellungen** or in `config.json`. Clear a preset’s hotkey to unbind it.
+
+Only one clip runs at a time. After each save (or failure) a short confirm toast appears.
 
 ## Tray app
 
-```bash
-cargo run -p easyclipper-ui --release
+The tray menu covers clip presets, **Bibliothek** (library), **Einstellungen** (settings), **Schnellaktion** (quick overlay), and quit.
+
+In the library you can search, tag, rename, play, reveal in Explorer, delete, open the **Accurate** cutter, and export a short GIF (keep ≤ 12 s).
+
+Optional: enable **Autostart** and **check for updates** (opens the GitHub Releases page when a newer tag exists; no auto-download).
+
+## Config & data
+
+Everything lives under:
+
+```text
+%APPDATA%\EasyClipper\
+  config.json
+  clips.json
+  tags.json
+  thumbnails\
 ```
 
-- AppData: `%APPDATA%\EasyClipper\` (`config.json`, `clips.json`, `tags.json`, `thumbnails/`)
-- Optional one-shot migration from `%APPDATA%\EasyClip\` when EasyClipper has no config yet
-- Default hotkeys: `Ctrl+Shift+Digit1`…`Digit4`; overlay `Ctrl+Shift+Space`
-- Autostart (Windows Run key) + optional GitHub Releases update check in Settings
+Clip video files are written under your configured output directory (default `C:\Clips`, organized by year/month).
 
-Docs: [tray-mvp](docs/tray-mvp.md) · [library](docs/library-settings.md) · [overlay/cutter](docs/overlay-cutter.md) · [packaging](docs/packaging.md)
+## CLI basics
 
-## CLI (Fast path)
+Headless Fast clip (same OBS + ffmpeg requirements):
 
 ```bash
 easyclipper clip --seconds 30
 ```
 
-Env: `EASYCLIPPER_OBS_HOST`, `EASYCLIPPER_OBS_PORT`, `EASYCLIPPER_OBS_PASSWORD`, `EASYCLIPPER_OUTPUT_DIR`, `EASYCLIPPER_FFMPEG`, `EASYCLIPPER_FFPROBE`.
+Useful options / env vars:
 
-Prints **T_poll / T_trim / T_total** on success.
+| Flag | Env | Notes |
+|---|---|---|
+| `--host` / `--port` | `EASYCLIPPER_OBS_HOST` / `EASYCLIPPER_OBS_PORT` | WebSocket endpoint (default `127.0.0.1:4455`) |
+| `--password` | `EASYCLIPPER_OBS_PASSWORD` | If OBS auth is enabled |
+| `--output-dir` | `EASYCLIPPER_OUTPUT_DIR` | Default `C:\Clips` on Windows |
+| `--ffmpeg` / `--ffprobe` | `EASYCLIPPER_FFMPEG` / `EASYCLIPPER_FFPROBE` | Override binary paths |
+| `--keep-replay` | — | Keep the full OBS dump after trim |
 
-## Windows packaging
+On success the CLI prints the output path and timings (`T_poll` / `T_trim` / `T_total`).
 
-1. Fetch ffmpeg into `vendor/ffmpeg/` (`scripts/fetch-ffmpeg-windows.ps1` or `.sh`).
-2. Portable zip: `scripts/package-windows-portable.ps1` (Windows host).
-3. Installer: Inno Setup `packaging/windows/easyclipper.iss`.
-4. CI: `.github/workflows/release.yml` on `v*` tags (windows-latest → zip + setup EXE → GitHub Release).
+## ffmpeg note
 
-Full notes: [docs/packaging.md](docs/packaging.md).
+Release builds ship `ffmpeg/` beside the executables. At runtime Easyclipper looks for tools in this order:
 
-## Tests
+1. `EASYCLIPPER_FFMPEG` / `EASYCLIPPER_FFPROBE`
+2. `{exe_dir}/ffmpeg/ffmpeg.exe` (+ `ffprobe.exe`)
+3. `ffmpeg` / `ffprobe` on `PATH`
+
+If discovery fails, install ffmpeg or use a release package that bundles it.
+
+## Build from source
+
+Needs [Rust](https://www.rust-lang.org/) **1.92+** and ffmpeg/ffprobe on `PATH` (or bundle later via the packaging scripts).
 
 ```bash
+cargo build -p easyclipper-cli --release
+cargo build -p easyclipper-ui --release
+cargo run -p easyclipper-ui --release
 cargo test --workspace
 ```
 
-## Out of scope
+Windows packaging helpers (portable zip, Inno Setup, CI on `v*` tags) live under `scripts/` and `packaging/windows/`.
 
-- macOS / Linux product packaging (deferred)
-- Logitech / G HUB / Action Ring — not part of this product
+## Issues
+
+Bug reports and feature requests: [GitHub Issues](https://github.com/Trebossalol/easyclipper/issues).
+
+Please include OBS version, whether Replay Buffer + WebSocket were running, Easyclipper version (or commit), and any toast / CLI error text.
