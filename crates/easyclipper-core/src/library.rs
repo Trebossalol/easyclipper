@@ -293,7 +293,9 @@ pub async fn import_clip_from_file(
     let info = tools.probe_video_info(&dest).await.ok();
     let id = Uuid::new_v4().to_string();
 
-    let thumb_path = {
+    let thumb_path = if opts.skip_thumbnail {
+        None
+    } else {
         let out = paths.thumbs_dir().join(format!("{id}.jpg"));
         match tools.generate_thumbnail(&dest, &out).await {
             Ok(p) => Some(p.to_string_lossy().into_owned()),
@@ -350,6 +352,8 @@ pub struct ImportOptions {
     pub named_by_user: bool,
     pub tag_ids: Vec<String>,
     pub ffmpeg: Option<FfmpegTools>,
+    /// When true, skip blocking thumbnail generation (caller refreshes async).
+    pub skip_thumbnail: bool,
 }
 
 /// Scan output folder and import unknown videos.

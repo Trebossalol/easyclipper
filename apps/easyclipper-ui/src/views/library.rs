@@ -96,6 +96,10 @@ pub fn view(props: LibraryProps<'_>) -> Element<'_, Message> {
                 button(text("Umbenennen")).on_press(Message::RenameSelected),
                 button(text("Abspielen")).on_press(Message::PlaySelected),
                 button(text("Im Ordner zeigen")).on_press(Message::RevealSelected),
+            ]
+            .spacing(8),
+            row![
+                button(text("Zuschneiden")).on_press(Message::OpenCutter),
                 button(text("Papierkorb")).on_press(Message::DeleteSelected),
             ]
             .spacing(8),
