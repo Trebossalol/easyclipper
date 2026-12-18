@@ -17,6 +17,8 @@ pub struct SettingsProps<'a> {
     pub preset_edits: &'a [PresetEdit],
     pub replay_seconds_text: &'a str,
     pub quick_action_hotkey: &'a str,
+    pub update_note: &'a str,
+    pub app_version: &'a str,
 }
 
 #[derive(Debug, Clone)]
@@ -57,7 +59,9 @@ pub fn view(props: SettingsProps<'_>) -> Element<'_, Message> {
             presets_panel(props.preset_edits, props.draft, props.quick_action_hotkey)
         }
         SettingsSection::Tags => tags_panel(props.tags, props.new_tag),
-        SettingsSection::Autostart => autostart_panel(props.draft),
+        SettingsSection::Autostart => {
+            autostart_panel(props.draft, props.app_version, props.update_note)
+        }
     };
 
     container(
@@ -126,9 +130,7 @@ fn storage_panel(draft: &AppConfig) -> Element<'_, Message> {
             Message::DraftOutputDir,
         ),
         text("Clips werden unter YYYY/MM abgelegt. Der Ordner wird überwacht.").size(12),
-        checkbox(draft.check_for_updates)
-            .label("Auf Updates prüfen (Platzhalter)")
-            .on_toggle(Message::DraftCheckUpdates),
+        text("Update-Prüfung und Autostart: siehe Abschnitt „Autostart“.").size(12),
     ]
     .spacing(10)
     .into()
@@ -217,13 +219,28 @@ fn tags_panel<'a>(tags: &'a [TagRecord], new_tag: &'a str) -> Element<'a, Messag
     .into()
 }
 
-fn autostart_panel(draft: &AppConfig) -> Element<'_, Message> {
+fn autostart_panel<'a>(
+    draft: &'a AppConfig,
+    app_version: &'a str,
+    update_note: &'a str,
+) -> Element<'a, Message> {
     column![
-        text("Autostart").size(16),
+        text("Autostart & Updates").size(16),
         checkbox(draft.autostart)
-            .label("Mit Windows starten (Platzhalter — Packaging M5)")
+            .label("Mit Windows starten (HKCU Run)")
             .on_toggle(Message::DraftAutostart),
-        text("Der Schalter wird in config.json gespeichert; echte Autostart-Registrierung kommt mit dem Installer.").size(12),
+        text(
+            "Schreibt/löscht den Wert „Easyclipper“ unter \
+             HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run (nur Windows)."
+        )
+        .size(12),
+        space().height(8),
+        checkbox(draft.check_for_updates)
+            .label("Beim Start auf GitHub Releases prüfen")
+            .on_toggle(Message::DraftCheckUpdates),
+        text(format!("Version {app_version}")).size(13),
+        text(update_note).size(12),
+        button(text("Jetzt prüfen")).on_press(Message::CheckUpdates),
         space().height(8),
     ]
     .spacing(10)

@@ -8,30 +8,41 @@ Pure-Rust rewrite of [Easy Clip](https://github.com/Trebossalol/easy-clip): save
 - **M2** — iced tray app, OS global hotkeys, `config.json`, confirm toast  
 - **M3** — clip library, tags, thumbnails, settings, folder watcher  
 - **M4** — quick-action overlay + Accurate cutter / GIF / HW encode  
+- **M5** — Windows packaging (bundled ffmpeg, portable + Inno setup, autostart, updates, EasyClip migration)
 
-Windows is the product target; Linux is best-effort for development (see [docs/tray-mvp.md](docs/tray-mvp.md)).
+**Windows-only v1.** Linux is best-effort for development (see [docs/tray-mvp.md](docs/tray-mvp.md)).
+
+## Fast vs Accurate
+
+| Mode | Used for | Method |
+|---|---|---|
+| **Fast** | Presets, hotkeys, CLI, quick overlay | `ffmpeg -c copy` (keyframe-aligned, ±GOP OK) |
+| **Accurate** | Cutter, downscale, GIF | Re-encode; HW (NVENC/AMF/QSV) or `libx264 veryfast` |
+
+Details: [docs/performance.md](docs/performance.md), [docs/latency.md](docs/latency.md).
 
 ## Workspace
 
 ```
 crates/
-  easyclipper-core/     # OBS client, config, clip lock, save-and-trim pipeline
-  easyclipper-ffmpeg/   # ffprobe + ffmpeg stream-copy trim
-  easyclipper-cli/      # `easyclipper` CLI binary
+  easyclipper-core/     # OBS, config, library, migration, autostart, updates
+  easyclipper-ffmpeg/   # probe, Fast trim, Accurate encode, GIF
+  easyclipper-cli/      # `easyclipper` CLI
 apps/
-  easyclipper-ui/       # iced tray daemon (`easyclipper-ui`)
+  easyclipper-ui/       # iced tray daemon
+packaging/windows/      # Inno Setup script
+scripts/                # fetch ffmpeg + portable zip helpers
 docs/
-  latency.md            # T_poll / T_trim measurement notes
-  tray-mvp.md           # tray / hotkeys / Linux limitations
-  library-settings.md   # library + settings (M3)
-  overlay-cutter.md     # overlay + Accurate cutter / GIF (M4)
+  packaging.md          # Windows install / CI notes (M5)
+  performance.md        # Fast vs Accurate
+  …
 ```
 
 ## Requirements
 
-- Rust 1.89+ (edition 2021 workspace; matches `obws`)
-- `ffmpeg` and `ffprobe` on `PATH` (or pass `--ffmpeg` / `--ffprobe`)
-- OBS Studio with WebSocket enabled (default `127.0.0.1:4455`) and **Replay Buffer** active
+- Rust 1.92+ (edition 2021 workspace; needed by `tray-icon` / `muda`)
+- `ffmpeg` / `ffprobe` on `PATH`, **or** bundled next to the EXE (`ffmpeg/ffmpeg.exe` — see packaging)
+- OBS Studio with WebSocket (default `127.0.0.1:4455`) and **Replay Buffer** active
 
 ## Build
 
@@ -40,37 +51,37 @@ cargo build -p easyclipper-cli --release
 cargo build -p easyclipper-ui --release
 ```
 
-## Tray app (M2)
+## Tray app
 
 ```bash
 cargo run -p easyclipper-ui --release
 ```
 
-- Writes `%APPDATA%\EasyClipper\config.json` on first run (Linux: `~/.config/EasyClipper/config.json`)
-- Default hotkeys: `Ctrl+Shift+Digit1`…`Digit4` → 30 s / 60 s / 5 min / 10 min
-- Tray menu: clip presets, status window, quit
-- Confirm toast after each clip; single-flight lock rejects overlapping jobs
+- AppData: `%APPDATA%\EasyClipper\` (`config.json`, `clips.json`, `tags.json`, `thumbnails/`)
+- Optional one-shot migration from `%APPDATA%\EasyClip\` when EasyClipper has no config yet
+- Default hotkeys: `Ctrl+Shift+Digit1`…`Digit4`; overlay `Ctrl+Shift+Space`
+- Autostart (Windows Run key) + optional GitHub Releases update check in Settings
 
-Details: [docs/tray-mvp.md](docs/tray-mvp.md). Library/settings: [docs/library-settings.md](docs/library-settings.md). Overlay/cutter: [docs/overlay-cutter.md](docs/overlay-cutter.md).
+Docs: [tray-mvp](docs/tray-mvp.md) · [library](docs/library-settings.md) · [overlay/cutter](docs/overlay-cutter.md) · [packaging](docs/packaging.md)
 
-## CLI clip (M1 Fast path)
+## CLI (Fast path)
 
 ```bash
 easyclipper clip --seconds 30
-
-easyclipper clip --seconds 60 \
-  --host 127.0.0.1 --port 4455 \
-  --password 'your-obs-websocket-password' \
-  --output-dir ~/Clips
 ```
 
-Environment overrides: `EASYCLIPPER_OBS_HOST`, `EASYCLIPPER_OBS_PORT`, `EASYCLIPPER_OBS_PASSWORD`, `EASYCLIPPER_OUTPUT_DIR`, `EASYCLIPPER_FFMPEG`, `EASYCLIPPER_FFPROBE`.
+Env: `EASYCLIPPER_OBS_HOST`, `EASYCLIPPER_OBS_PORT`, `EASYCLIPPER_OBS_PASSWORD`, `EASYCLIPPER_OUTPUT_DIR`, `EASYCLIPPER_FFMPEG`, `EASYCLIPPER_FFPROBE`.
 
-Default output directory: `C:\Clips` on Windows, `$HOME/Clips` elsewhere. Clips are written under `YYYY/MM/`.
+Prints **T_poll / T_trim / T_total** on success.
 
-On success the CLI prints the output path and **T_poll / T_trim / T_total**. See [docs/latency.md](docs/latency.md).
+## Windows packaging
 
-If OBS is not running or WebSocket is unreachable, the CLI exits with a clear error (no panic).
+1. Fetch ffmpeg into `vendor/ffmpeg/` (`scripts/fetch-ffmpeg-windows.ps1` or `.sh`).
+2. Portable zip: `scripts/package-windows-portable.ps1` (Windows host).
+3. Installer: Inno Setup `packaging/windows/easyclipper.iss`.
+4. CI: `.github/workflows/release.yml` on `v*` tags (windows-latest → zip + setup EXE → GitHub Release).
+
+Full notes: [docs/packaging.md](docs/packaging.md).
 
 ## Tests
 
@@ -78,10 +89,7 @@ If OBS is not running or WebSocket is unreachable, the CLI exits with a clear er
 cargo test --workspace
 ```
 
-Covers ffmpeg stream-copy, file-stability wait, config round-trip, and clip lock **without** a live OBS instance.
+## Out of scope
 
-## Out of scope (later)
-
-- Accurate re-encode cutter / GIF / downscale (M4)
-- AppData migration from Electron EasyClip, installer (M5)
-- Logitech / G HUB / Action Ring — out of product scope
+- macOS / Linux product packaging (deferred)
+- Logitech / G HUB / Action Ring — not part of this product

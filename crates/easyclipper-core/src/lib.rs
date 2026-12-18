@@ -2,18 +2,22 @@
 //!
 //! Hot path used by the CLI (M1) and the iced tray app (M2+).
 
+mod autostart;
 mod clip;
 mod config;
 mod cutter;
 mod library;
 mod lock;
+mod migrate;
 mod obs;
 mod open_util;
 mod paths;
 mod tags;
+mod updates;
 mod wait;
 mod watcher;
 
+pub use autostart::{AutostartError, apply_autostart, is_autostart_enabled};
 pub use clip::{ClipError, ClipOptions, ClipResult, ClipTimings, save_and_trim};
 pub use config::{
     AppConfig, ClipPreset, ConfigError, DEFAULT_PRESET_SECONDS, MAX_CLIP_PRESETS,
@@ -29,12 +33,18 @@ pub use library::{
     walk_videos,
 };
 pub use lock::{ClipLock, ClipLockGuard};
+pub use migrate::{
+    MigrateError, MigrationReport, legacy_easyclip_dir, migrate_from_easyclip_if_needed,
+};
 pub use obs::{ObsConnectError, ObsEndpoint, ObsSession};
 pub use open_util::{launch_obs, open_path, reveal_path};
 pub use paths::{app_data_dir, clips_path, config_path, tags_path, thumbnails_dir};
 pub use tags::{
     MAX_TAG_NAME_LENGTH, TagError, TagRecord, create_tag, delete_tag, list_tags, rename_tag,
     sanitize_tag_ids,
+};
+pub use updates::{
+    APP_VERSION, DEFAULT_RELEASES_REPO, UpdateCheckResult, UpdateError, check_github_releases,
 };
 pub use wait::{WaitConfig, WaitError, wait_for_stable_file};
 pub use watcher::{FolderWatcher, WatchEvent};

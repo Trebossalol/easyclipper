@@ -41,4 +41,4 @@ Headless CI can still `cargo test --workspace` / `cargo check -p easyclipper-ui`
 
 ## Config fields (legacy-compatible names)
 
-See `AppConfig` in `easyclipper-core`: `OBS_URL`, `OBS_PASSWORD`, `CLIP_OUTPUT_DIR`, `CLIP_PRESETS`, etc. Migration from Electron EasyClip AppData is deferred to M5.
+See `AppConfig` in `easyclipper-core`: `OBS_URL`, `OBS_PASSWORD`, `CLIP_OUTPUT_DIR`, `CLIP_PRESETS`, etc. EasyClip → EasyClipper AppData migration and Windows autostart: [packaging.md](packaging.md).

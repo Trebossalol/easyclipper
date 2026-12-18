@@ -58,14 +58,77 @@ pub struct FfmpegTools {
 
 impl Default for FfmpegTools {
     fn default() -> Self {
-        Self {
-            ffmpeg: PathBuf::from("ffmpeg"),
-            ffprobe: PathBuf::from("ffprobe"),
-        }
+        Self::discover()
     }
 }
 
 impl FfmpegTools {
+    /// Resolve ffmpeg/ffprobe: env → next to the executable → PATH names.
+    ///
+    /// Packaged Windows layouts look for `{exe_dir}/ffmpeg/ffmpeg.exe` (and
+    /// `ffprobe.exe`), matching `scripts/fetch-ffmpeg-windows.*`.
+    pub fn discover() -> Self {
+        if let (Ok(ffmpeg), Ok(ffprobe)) = (
+            std::env::var("EASYCLIPPER_FFMPEG"),
+            std::env::var("EASYCLIPPER_FFPROBE"),
+        ) {
+            if !ffmpeg.is_empty() && !ffprobe.is_empty() {
+                return Self {
+                    ffmpeg: PathBuf::from(ffmpeg),
+                    ffprobe: PathBuf::from(ffprobe),
+                };
+            }
+        }
+        if let Some(tools) = Self::bundled_next_to_exe() {
+            return tools;
+        }
+        Self {
+            ffmpeg: PathBuf::from(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" }),
+            ffprobe: PathBuf::from(if cfg!(windows) {
+                "ffprobe.exe"
+            } else {
+                "ffprobe"
+            }),
+        }
+    }
+
+    fn bundled_next_to_exe() -> Option<Self> {
+        let exe = std::env::current_exe().ok()?;
+        let dir = exe.parent()?;
+        let candidates = [
+            (
+                dir.join("ffmpeg").join(if cfg!(windows) {
+                    "ffmpeg.exe"
+                } else {
+                    "ffmpeg"
+                }),
+                dir.join("ffmpeg").join(if cfg!(windows) {
+                    "ffprobe.exe"
+                } else {
+                    "ffprobe"
+                }),
+            ),
+            (
+                dir.join(if cfg!(windows) {
+                    "ffmpeg.exe"
+                } else {
+                    "ffmpeg"
+                }),
+                dir.join(if cfg!(windows) {
+                    "ffprobe.exe"
+                } else {
+                    "ffprobe"
+                }),
+            ),
+        ];
+        for (ffmpeg, ffprobe) in candidates {
+            if ffmpeg.is_file() && ffprobe.is_file() {
+                return Some(Self { ffmpeg, ffprobe });
+            }
+        }
+        None
+    }
+
     /// Probe container duration in seconds via ffprobe.
     pub async fn probe_duration(&self, path: &Path) -> Result<f64, FfmpegError> {
         Ok(self.probe_video_info(path).await?.duration_secs.ok_or_else(|| {

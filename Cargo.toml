@@ -12,7 +12,7 @@ default-members = ["crates/easyclipper-cli", "apps/easyclipper-ui"]
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-rust-version = "1.89"
+rust-version = "1.92"
 
 [workspace.dependencies]
 easyclipper-core = { path = "crates/easyclipper-core" }
@@ -33,3 +33,4 @@ tempfile = "3"
 uuid = { version = "1", features = ["v4", "serde"] }
 open = "5"
 trash = "5"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

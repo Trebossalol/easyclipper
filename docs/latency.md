@@ -41,8 +41,9 @@ Easyclipper M1:
 - Cuts are **keyframe-aligned** (OBS GOP often ~2 s). Measured output duration may differ from `--seconds` by roughly one GOP — acceptable for preset/hotkey clips.
 - Full OBS replay dump is deleted after a successful trim unless `--keep-replay` is set.
 
-## What is not measured yet
+## Related
 
-- Thumbnail generation (deferred / async in later milestones).
-- Accurate re-encode path (cutter) — out of M1 scope.
-- Hotkey → toast **T_feedback** (needs M2 tray UI).
+- Fast vs Accurate overview: [performance.md](performance.md)
+- Accurate cutter / GIF / HW encode: [overlay-cutter.md](overlay-cutter.md)
+
+Thumbnail generation is async after import / Accurate save and is **not** included in T_trim.
