@@ -20,7 +20,8 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 # tiny-skia avoids wgpu/system GPU deps in CI. x11 is Linux-only (noop elsewhere).
-iced = { version = "0.14", default-features = false, features = ["tiny-skia", "tokio", "x11"] }
+# `image` enables JPEG clip thumbnails in the library grid.
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "tokio", "x11", "image"] }
 
 # Windows: native tray. Linux: StatusNotifier (ksni) without GTK.
 [target.'cfg(windows)'.dependencies]

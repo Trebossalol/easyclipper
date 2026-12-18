@@ -57,6 +57,49 @@ pub enum ObsConnectError {
     EmptyReplayPath,
 }
 
+/// Lightweight live status for chrome / tray (not the clip hot path).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ObsLiveStatus {
+    pub connected: bool,
+    pub replay_active: Option<bool>,
+    pub error: Option<String>,
+}
+
+impl ObsLiveStatus {
+    pub fn disconnected(error: impl Into<String>) -> Self {
+        Self {
+            connected: false,
+            replay_active: None,
+            error: Some(error.into()),
+        }
+    }
+
+    pub fn label(&self) -> String {
+        if !self.connected {
+            return "OBS getrennt".into();
+        }
+        match self.replay_active {
+            Some(false) => "Puffer aus".into(),
+            _ => "OBS verbunden".into(),
+        }
+    }
+}
+
+/// Probe OBS WebSocket connectivity + replay-buffer active flag.
+pub async fn probe_obs_status(endpoint: ObsEndpoint) -> ObsLiveStatus {
+    match ObsSession::connect(endpoint).await {
+        Ok(session) => {
+            let replay_active = session.replay_active().await.ok();
+            ObsLiveStatus {
+                connected: true,
+                replay_active,
+                error: None,
+            }
+        }
+        Err(err) => ObsLiveStatus::disconnected(err.to_string()),
+    }
+}
+
 /// Connected OBS session used by the clip pipeline.
 pub struct ObsSession {
     client: Client,
@@ -223,6 +266,34 @@ impl ObsSession {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::ObsLiveStatus;
+
+    #[test]
+    fn live_status_labels() {
+        assert_eq!(ObsLiveStatus::default().label(), "OBS getrennt");
+        assert_eq!(
+            ObsLiveStatus {
+                connected: true,
+                replay_active: Some(true),
+                error: None,
+            }
+            .label(),
+            "OBS verbunden"
+        );
+        assert_eq!(
+            ObsLiveStatus {
+                connected: true,
+                replay_active: Some(false),
+                error: None,
+            }
+            .label(),
+            "Puffer aus"
+        );
     }
 }
 

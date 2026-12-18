@@ -5,7 +5,10 @@ use iced::{
     widget::{button, checkbox, column, container, row, scrollable, space, text, text_input},
 };
 
-use crate::app::{Message, ScaleChoice};
+use crate::{
+    app::{Message, ScaleChoice},
+    theme,
+};
 
 pub struct CutterProps<'a> {
     pub clip_name: &'a str,
@@ -32,13 +35,17 @@ pub fn view(props: CutterProps<'_>) -> Element<'_, Message> {
                 text_input("Start", start)
                     .on_input(move |v| Message::CutterRangeStart(i, v))
                     .padding(6)
-                    .width(100),
+                    .width(100)
+                    .style(theme::field),
                 text("–"),
                 text_input("Ende", end)
                     .on_input(move |v| Message::CutterRangeEnd(i, v))
                     .padding(6)
-                    .width(100),
-                button(text("Entfernen")).on_press(Message::CutterRemoveRange(i)),
+                    .width(100)
+                    .style(theme::field),
+                button(text("Entfernen"))
+                    .on_press(Message::CutterRemoveRange(i))
+                    .style(theme::ghost_button),
             ]
             .spacing(8),
         );
@@ -58,9 +65,13 @@ pub fn view(props: CutterProps<'_>) -> Element<'_, Message> {
         row![
             button(text("Speichern"))
                 .on_press(Message::CutterSave)
-                .style(button::primary),
-            button(text("GIF exportieren")).on_press(Message::CutterExportGif),
-            button(text("Schließen")).on_press(Message::CloseCutter),
+                .style(theme::teal_button),
+            button(text("GIF exportieren"))
+                .on_press(Message::CutterExportGif)
+                .style(theme::outline_button),
+            button(text("Schließen"))
+                .on_press(Message::CloseCutter)
+                .style(theme::ghost_button),
             space().width(Length::Fill),
         ]
         .spacing(8)
@@ -76,7 +87,8 @@ pub fn view(props: CutterProps<'_>) -> Element<'_, Message> {
             .size(13),
             text_input("Name (optional)", props.name)
                 .on_input(Message::CutterName)
-                .padding(8),
+                .padding(8)
+                .style(theme::field),
             checkbox(props.overwrite)
                 .label("Datei überschreiben (sonst neue Datei)")
                 .on_toggle(Message::CutterOverwrite),
@@ -84,7 +96,9 @@ pub fn view(props: CutterProps<'_>) -> Element<'_, Message> {
             scale_row,
             scrollable(ranges_col).height(Length::FillPortion(2)),
             row![
-                button(text("Bereich +")).on_press(Message::CutterAddRange),
+                button(text("Bereich +"))
+                    .on_press(Message::CutterAddRange)
+                    .style(theme::outline_button),
                 text("GIF max. 12 s Gesamtlänge · Fast-Presets bleiben stream-copy.")
                     .size(12),
             ]
@@ -97,6 +111,7 @@ pub fn view(props: CutterProps<'_>) -> Element<'_, Message> {
     )
     .width(Length::Fill)
     .height(Length::Fill)
+    .style(theme::main_bg)
     .into()
 }
 
@@ -106,12 +121,12 @@ fn scale_btn(label: &str, choice: ScaleChoice, current: ScaleChoice) -> Element<
     } else {
         label.to_string()
     };
-    let btn = if choice == current {
-        button(text(marked))
-            .on_press(Message::CutterScale(choice))
-            .style(button::primary)
-    } else {
-        button(text(marked)).on_press(Message::CutterScale(choice))
-    };
-    btn.into()
+    button(text(marked))
+        .on_press(Message::CutterScale(choice))
+        .style(if choice == current {
+            theme::teal_button
+        } else {
+            theme::outline_button
+        })
+        .into()
 }

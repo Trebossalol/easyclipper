@@ -36,7 +36,9 @@ pub use lock::{ClipLock, ClipLockGuard};
 pub use migrate::{
     MigrateError, MigrationReport, legacy_easyclip_dir, migrate_from_easyclip_if_needed,
 };
-pub use obs::{ObsConnectError, ObsEndpoint, ObsSession};
+pub use obs::{
+    ObsConnectError, ObsEndpoint, ObsLiveStatus, ObsSession, probe_obs_status,
+};
 pub use open_util::{launch_obs, open_path, reveal_path};
 pub use paths::{app_data_dir, clips_path, config_path, tags_path, thumbnails_dir};
 pub use tags::{
