@@ -40,7 +40,7 @@ docs/
 
 ## Requirements
 
-- Rust 1.89+ (edition 2021 workspace; matches `obws`)
+- Rust 1.92+ (edition 2021 workspace; needed by `tray-icon` / `muda`)
 - `ffmpeg` / `ffprobe` on `PATH`, **or** bundled next to the EXE (`ffmpeg/ffmpeg.exe` — see packaging)
 - OBS Studio with WebSocket (default `127.0.0.1:4455`) and **Replay Buffer** active
 
