@@ -103,6 +103,50 @@ impl ObsSession {
         Ok(self.client.replay_buffer().status().await?)
     }
 
+    /// Switch the current program scene by name (no-op if empty / missing).
+    pub async fn set_current_scene(&self, scene_name: &str) -> Result<(), ObsConnectError> {
+        let name = scene_name.trim();
+        if name.is_empty() {
+            return Ok(());
+        }
+        use obws::requests::scenes::SceneId;
+        self.client
+            .scenes()
+            .set_current_program_scene(SceneId::Name(name))
+            .await?;
+        Ok(())
+    }
+
+    /// Push OBS Replay Buffer max seconds (`RecRBTime`) when configured.
+    pub async fn set_replay_seconds(&self, seconds: Option<u32>) -> Result<(), ObsConnectError> {
+        let Some(seconds) = seconds else {
+            return Ok(());
+        };
+        use obws::requests::profiles::SetParameter;
+        let value = seconds.to_string();
+        // OBS stores RecRBTime as a profile parameter (Simple/Advanced output).
+        self.client
+            .profiles()
+            .set_parameter(SetParameter {
+                category: "SimpleOutput",
+                name: "RecRBTime",
+                value: Some(&value),
+            })
+            .await?;
+        Ok(())
+    }
+
+    /// Apply optional scene + replay duration from config after connect.
+    pub async fn apply_config_hooks(
+        &self,
+        scene: &str,
+        replay_seconds: Option<u32>,
+    ) -> Result<(), ObsConnectError> {
+        self.set_current_scene(scene).await?;
+        self.set_replay_seconds(replay_seconds).await?;
+        Ok(())
+    }
+
     /// Ensure the replay buffer is running.
     pub async fn ensure_replay_active(&self) -> Result<(), ObsConnectError> {
         if self.replay_active().await? {

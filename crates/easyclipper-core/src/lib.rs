@@ -1,22 +1,38 @@
-//! UI-agnostic clip pipeline: OBS WebSocket v5 + Fast stream-copy trim.
+//! UI-agnostic clip pipeline: OBS WebSocket v5 + Fast stream-copy trim + library.
 //!
 //! Hot path used by the CLI (M1) and the iced tray app (M2+).
 
 mod clip;
 mod config;
+mod library;
 mod lock;
 mod obs;
+mod open_util;
 mod paths;
+mod tags;
 mod wait;
+mod watcher;
 
 pub use clip::{ClipError, ClipOptions, ClipResult, ClipTimings, save_and_trim};
 pub use config::{
     AppConfig, ClipPreset, ConfigError, DEFAULT_PRESET_SECONDS, MAX_CLIP_PRESETS,
 };
+pub use library::{
+    ClipRecord, ImportOptions, LibraryError, LibraryPaths, delete_clip, delete_tag_and_detach,
+    filter_clips, import_clip_from_file, is_video_file, list_clips, looks_auto_named,
+    remove_clip_by_file_path, rename_clip, scan_and_import, set_clip_tags, should_skip_watcher_path,
+    walk_videos,
+};
 pub use lock::{ClipLock, ClipLockGuard};
 pub use obs::{ObsConnectError, ObsEndpoint, ObsSession};
-pub use paths::{app_data_dir, config_path};
+pub use open_util::{launch_obs, open_path, reveal_path};
+pub use paths::{app_data_dir, clips_path, config_path, tags_path, thumbnails_dir};
+pub use tags::{
+    MAX_TAG_NAME_LENGTH, TagError, TagRecord, create_tag, delete_tag, list_tags, rename_tag,
+    sanitize_tag_ids,
+};
 pub use wait::{WaitConfig, WaitError, wait_for_stable_file};
+pub use watcher::{FolderWatcher, WatchEvent};
 
 /// Default OBS WebSocket host / port (legacy Easy Clip defaults).
 pub const DEFAULT_OBS_HOST: &str = "127.0.0.1";

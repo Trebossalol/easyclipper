@@ -11,7 +11,8 @@ use tracing::{info, warn};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayAction {
     Clip(u64),
-    ShowStatus,
+    ShowLibrary,
+    ShowSettings,
     Quit,
 }
 
@@ -37,9 +38,14 @@ impl TrayHub {
         menu.append(&PredefinedMenuItem::separator())
             .map_err(|err| format!("tray menu separator failed: {err}"))?;
 
-        let show = MenuItem::new("Status anzeigen", true, None);
-        actions.push((show.id().clone(), TrayAction::ShowStatus));
-        menu.append(&show)
+        let lib = MenuItem::new("Bibliothek", true, None);
+        actions.push((lib.id().clone(), TrayAction::ShowLibrary));
+        menu.append(&lib)
+            .map_err(|err| format!("tray menu append failed: {err}"))?;
+
+        let settings = MenuItem::new("Einstellungen", true, None);
+        actions.push((settings.id().clone(), TrayAction::ShowSettings));
+        menu.append(&settings)
             .map_err(|err| format!("tray menu append failed: {err}"))?;
 
         let quit = MenuItem::new("Beenden", true, None);
@@ -88,13 +94,11 @@ fn format_preset_label(seconds: u64) -> String {
 }
 
 fn make_icon() -> Result<tray_icon::Icon, String> {
-    // Simple 32×32 teal glyph (no external asset file).
     const SIZE: u32 = 32;
     let mut rgba = vec![0_u8; (SIZE * SIZE * 4) as usize];
     for y in 0..SIZE {
         for x in 0..SIZE {
             let i = ((y * SIZE + x) * 4) as usize;
-            // Soft circle mark.
             let cx = x as i32 - 16;
             let cy = y as i32 - 16;
             let inside = cx * cx + cy * cy <= 14 * 14;
