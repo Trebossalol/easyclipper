@@ -6,7 +6,7 @@ use iced::{
     widget::{button, column, container, row, space, text, text_input},
 };
 
-use crate::app::Message;
+use crate::{app::Message, theme};
 
 pub struct OverlayProps<'a> {
     pub title: &'a str,
@@ -22,13 +22,17 @@ pub fn view(props: OverlayProps<'_>) -> Element<'_, Message> {
     for preset in props.presets {
         let selected = preset.seconds == props.selected_seconds;
         let label = format_length(preset.seconds);
-        let btn = if selected {
-            button(text(format!("{label} ✓")))
-                .on_press(Message::OverlayPickSeconds(preset.seconds))
-                .style(button::primary)
+        let btn = button(text(if selected {
+            format!("{label} ✓")
         } else {
-            button(text(label)).on_press(Message::OverlayPickSeconds(preset.seconds))
-        };
+            label
+        }))
+        .on_press(Message::OverlayPickSeconds(preset.seconds))
+        .style(if selected {
+            theme::teal_button
+        } else {
+            theme::outline_button
+        });
         preset_row = preset_row.push(btn);
     }
 
@@ -65,8 +69,10 @@ pub fn view(props: OverlayProps<'_>) -> Element<'_, Message> {
             row![
                 button(text("Clip speichern"))
                     .on_press(Message::OverlayClip)
-                    .style(button::primary),
-                button(text("Schließen")).on_press(Message::CloseOverlay),
+                    .style(theme::teal_button),
+                button(text("Schließen"))
+                    .on_press(Message::CloseOverlay)
+                    .style(theme::outline_button),
                 space().width(Length::Fill),
             ]
             .spacing(8),
@@ -77,9 +83,9 @@ pub fn view(props: OverlayProps<'_>) -> Element<'_, Message> {
     .width(Length::Fill)
     .height(Length::Fill)
     .style(|_| container::Style {
-        background: Some(Background::Color(Color::from_rgb(0.09, 0.10, 0.12))),
+        background: Some(Background::Color(theme::colors::BG)),
         border: iced::Border {
-            color: Color::from_rgb(0.12, 0.72, 0.55),
+            color: theme::colors::TEAL,
             width: 2.0,
             radius: 10.0.into(),
         },

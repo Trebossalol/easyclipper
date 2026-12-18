@@ -8,12 +8,13 @@ use std::{
 
 use easyclipper_core::{
     APP_VERSION, AppConfig, ClipLock, ClipOptions, ClipPreset, ClipRecord, DEFAULT_RELEASES_REPO,
-    FolderWatcher, ImportOptions, LibraryPaths, ObsSession, TagRecord, UpdateCheckResult,
-    WaitConfig, WatchEvent, app_data_dir, apply_autostart, check_github_releases, config_path,
-    create_tag, cut_overwrite, cut_to_new_file, delete_clip, delete_tag_and_detach,
-    export_gif_for_clip, import_clip_from_file, launch_obs, list_clips, list_tags,
-    migrate_from_easyclip_if_needed, open_path, refresh_clip_thumbnail, remove_clip_by_file_path,
-    rename_clip, reveal_path, save_and_trim, scan_and_import, set_clip_tags,
+    FolderWatcher, ImportOptions, LibraryPaths, ObsLiveStatus, ObsSession, TagRecord,
+    UpdateCheckResult, WaitConfig, WatchEvent, app_data_dir, apply_autostart,
+    check_github_releases, config_path, create_tag, cut_overwrite, cut_to_new_file, delete_clip,
+    delete_tag_and_detach, export_gif_for_clip, import_clip_from_file, launch_obs, list_clips,
+    list_tags, migrate_from_easyclip_if_needed, open_path, probe_obs_status,
+    refresh_clip_thumbnail, remove_clip_by_file_path, rename_clip, reveal_path, save_and_trim,
+    scan_and_import, set_clip_tags,
 };
 use easyclipper_ffmpeg::{CutRange, FfmpegTools, ScaleTarget, detect_video_encoder};
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
@@ -26,8 +27,10 @@ use tracing::{error, info, warn};
 
 use crate::{
     hotkeys::HotkeyHub,
+    theme,
     tray::{TrayAction, TrayHub},
     views::{
+        chrome::{self, HeaderProps, SidebarProps},
         cutter::{self, CutterProps},
         library::{self, LibraryProps},
         overlay::{self, OverlayProps},
@@ -58,6 +61,14 @@ pub enum SettingsSection {
     Presets,
     Tags,
     Autostart,
+    About,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipFilter {
+    All,
+    Untitled,
+    Last24h,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,6 +133,8 @@ struct Easyclipper {
     tags: Vec<TagRecord>,
     query: String,
     tag_filter: Option<String>,
+    clip_filter: ClipFilter,
+    library_page: usize,
     selected: Option<String>,
     rename_draft: String,
     new_tag: String,
@@ -136,6 +149,10 @@ struct Easyclipper {
     cutter: Option<CutterUi>,
     status: String,
     update_note: String,
+    obs_status: ObsLiveStatus,
+    last_obs_poll: Instant,
+    clipping: bool,
+    last_seconds: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -171,17 +188,22 @@ pub enum Message {
     DismissToast,
     Quit,
     SwitchTab(MainTab),
-    SettingsSection(SettingsSection),
+    OpenSettingsSection(SettingsSection),
     SearchChanged(String),
     TagFilter(Option<String>),
+    ClipFilterChanged(ClipFilter),
+    LibraryPage(usize),
     SelectClip(String),
     RenameDraft(String),
     RenameSelected,
-    PlaySelected,
-    RevealSelected,
-    DeleteSelected,
+    PlayClip(String),
+    RevealClip(String),
+    DeleteClip(String),
+    CutClip(String),
     ToggleClipTag(String),
     RefreshLibrary,
+    ObsStatus(ObsLiveStatus),
+    PollObs,
     // Settings drafts
     DraftObsUrl(String),
     DraftObsPassword(String),
@@ -358,6 +380,7 @@ impl Easyclipper {
         let paths_for_scan = paths.clone();
         let check_updates = config.check_for_updates;
 
+        let obs_endpoint = config.obs_endpoint().ok();
         let mut boot_tasks = vec![
             open.map(Message::MainOpened),
             Task::perform(
@@ -367,6 +390,15 @@ impl Easyclipper {
                         .map_err(|e| e.to_string())
                 },
                 Message::ScanFinished,
+            ),
+            Task::perform(
+                async move {
+                    match obs_endpoint {
+                        Some(endpoint) => probe_obs_status(endpoint).await,
+                        None => ObsLiveStatus::disconnected("OBS_URL ungültig"),
+                    }
+                },
+                Message::ObsStatus,
             ),
         ];
         if check_updates {
@@ -391,6 +423,8 @@ impl Easyclipper {
                 tags,
                 query: String::new(),
                 tag_filter: None,
+                clip_filter: ClipFilter::All,
+                library_page: 0,
                 selected: None,
                 rename_draft: String::new(),
                 new_tag: String::new(),
@@ -405,6 +439,10 @@ impl Easyclipper {
                 cutter: None,
                 status,
                 update_note: format!("Version {APP_VERSION}"),
+                obs_status: ObsLiveStatus::default(),
+                last_obs_poll: Instant::now(),
+                clipping: false,
+                last_seconds: None,
             },
             Task::batch(boot_tasks),
         )
@@ -416,22 +454,23 @@ impl Easyclipper {
 
     fn title(&self, id: window::Id) -> String {
         if Some(id) == self.toast_id {
-            "Easyclipper".into()
+            "Easy Clip".into()
         } else if Some(id) == self.overlay_id {
             "Schnellaktion".into()
         } else if Some(id) == self.cutter_id {
             "Zuschneiden".into()
         } else {
-            "Easyclipper".into()
+            "Easy Clip".into()
         }
     }
 
     fn theme(&self, _id: window::Id) -> Theme {
-        Theme::Dark
+        theme::app_theme()
     }
 
     fn subscription(&self) -> Subscription<Message> {
         let poll = time::every(Duration::from_millis(50)).map(|_| Message::PollOs);
+        let obs = time::every(Duration::from_secs(3)).map(|_| Message::PollObs);
         let closed = window::close_events().map(Message::WindowClosed);
         let keys = event::listen_with(|event, status, id| {
             if status == event::Status::Captured {
@@ -456,7 +495,7 @@ impl Easyclipper {
             Some(Message::WindowKey(id, key))
         });
 
-        Subscription::batch([poll, closed, keys])
+        Subscription::batch([poll, obs, closed, keys])
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
@@ -549,16 +588,28 @@ impl Easyclipper {
                 self.tab = tab;
                 Task::none()
             }
-            Message::SettingsSection(section) => {
+            Message::OpenSettingsSection(section) => {
+                self.tab = MainTab::Settings;
                 self.settings_section = section;
-                Task::none()
+                self.open_main()
             }
             Message::SearchChanged(q) => {
                 self.query = q;
+                self.library_page = 0;
                 Task::none()
             }
             Message::TagFilter(tag) => {
                 self.tag_filter = tag;
+                self.library_page = 0;
+                Task::none()
+            }
+            Message::ClipFilterChanged(filter) => {
+                self.clip_filter = filter;
+                self.library_page = 0;
+                Task::none()
+            }
+            Message::LibraryPage(page) => {
+                self.library_page = page;
                 Task::none()
             }
             Message::SelectClip(id) => {
@@ -573,10 +624,35 @@ impl Easyclipper {
                 Task::none()
             }
             Message::RenameSelected => self.rename_selected(),
-            Message::PlaySelected => self.play_selected(),
-            Message::RevealSelected => self.reveal_selected(),
-            Message::DeleteSelected => self.delete_selected(),
+            Message::PlayClip(id) => {
+                if let Some(clip) = self.clips.iter().find(|c| c.id == id) {
+                    self.rename_draft = clip.name.clone();
+                }
+                self.selected = Some(id);
+                self.play_selected()
+            }
+            Message::RevealClip(id) => {
+                self.selected = Some(id);
+                self.reveal_selected()
+            }
+            Message::DeleteClip(id) => {
+                self.selected = Some(id);
+                self.delete_selected()
+            }
+            Message::CutClip(id) => {
+                self.selected = Some(id.clone());
+                if let Some(clip) = self.clips.iter().find(|c| c.id == id) {
+                    self.rename_draft = clip.name.clone();
+                }
+                self.open_cutter()
+            }
             Message::ToggleClipTag(tag_id) => self.toggle_tag(tag_id),
+            Message::ObsStatus(status) => {
+                self.obs_status = status;
+                self.last_obs_poll = Instant::now();
+                Task::none()
+            }
+            Message::PollObs => self.poll_obs_status(),
             Message::RefreshLibrary => {
                 let paths = self.library_paths();
                 Task::perform(
@@ -686,7 +762,10 @@ impl Easyclipper {
             Message::SaveSettings => self.save_settings(),
             Message::LaunchObs => {
                 match launch_obs(&self.draft.obs_exe_path) {
-                    Ok(()) => self.status = "OBS gestartet".into(),
+                    Ok(()) => {
+                        self.status = "OBS gestartet".into();
+                        return self.poll_obs_status();
+                    }
                     Err(err) => self.status = err,
                 }
                 Task::none()
@@ -903,15 +982,22 @@ impl Easyclipper {
                 });
             }
         }
-        match self.tab {
+        let untitled = self
+            .clips
+            .iter()
+            .filter(|c| !c.named_by_user && !c.missing)
+            .count();
+        let content = match self.tab {
             MainTab::Library => library::view(LibraryProps {
                 clips: &self.clips,
                 tags: &self.tags,
                 query: &self.query,
                 tag_filter: self.tag_filter.as_deref(),
+                clip_filter: self.clip_filter,
                 selected: self.selected.as_deref(),
                 rename_draft: &self.rename_draft,
                 status: &self.status,
+                page: self.library_page,
             }),
             MainTab::Settings => settings::view(SettingsProps {
                 draft: &self.draft,
@@ -925,7 +1011,23 @@ impl Easyclipper {
                 update_note: &self.update_note,
                 app_version: APP_VERSION,
             }),
-        }
+        };
+        chrome::shell(
+            SidebarProps {
+                tab: self.tab,
+                settings_section: self.settings_section,
+                untitled_count: untitled,
+            },
+            HeaderProps {
+                tab: self.tab,
+                settings_section: self.settings_section,
+                obs: &self.obs_status,
+                presets: &self.config.clip_presets,
+                clipping: self.clipping,
+                last_seconds: self.last_seconds,
+            },
+            content,
+        )
     }
 
     fn view_toast(&self) -> Element<'_, Message> {
@@ -1032,12 +1134,31 @@ impl Easyclipper {
                 ToastKind::Info,
             );
         }
+        self.clipping = true;
+        self.last_seconds = Some(seconds);
         self.status = format!("Clip {seconds}s gestartet…");
         let config = self.config.clone();
         Task::perform(
             run_clip_job(config, seconds, title, tag_ids),
             Message::ClipFinished,
         )
+    }
+
+    fn poll_obs_status(&mut self) -> Task<Message> {
+        // Avoid stacking probes if a previous one is still in flight longer than expected.
+        if self.last_obs_poll.elapsed() < Duration::from_millis(500) {
+            return Task::none();
+        }
+        self.last_obs_poll = Instant::now();
+        let endpoint = match self.config.obs_endpoint() {
+            Ok(endpoint) => endpoint,
+            Err(err) => {
+                return Task::done(Message::ObsStatus(ObsLiveStatus::disconnected(
+                    err.to_string(),
+                )));
+            }
+        };
+        Task::perform(probe_obs_status(endpoint), Message::ObsStatus)
     }
 
     fn start_overlay_clip(&mut self) -> Task<Message> {
@@ -1080,8 +1201,10 @@ impl Easyclipper {
         from_overlay: bool,
     ) -> Task<Message> {
         self.lock.release();
+        self.clipping = false;
         match result {
             Ok(outcome) => {
+                self.last_seconds = Some(outcome.seconds);
                 self.status = format!(
                     "OK {}s → {} (T_poll={}ms T_trim={}ms)",
                     outcome.seconds,
@@ -1556,7 +1679,7 @@ impl Easyclipper {
 
 fn main_settings() -> window::Settings {
     window::Settings {
-        size: iced::Size::new(960.0, 640.0),
+        size: iced::Size::new(1280.0, 800.0),
         resizable: true,
         decorations: true,
         level: window::Level::Normal,

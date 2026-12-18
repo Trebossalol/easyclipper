@@ -1,12 +1,15 @@
-//! Einstellungen panels (OBS, Speicher, Presets, Tags, Autostart).
+//! Einstellungen panels (OBS, Speicher, Presets, Tags, Autostart, Über).
 
 use easyclipper_core::{AppConfig, ClipPreset, TagRecord};
 use iced::{
-    Element, Length,
+    Alignment, Element, Length,
     widget::{button, checkbox, column, container, row, scrollable, space, text, text_input},
 };
 
-use crate::app::{MainTab, Message, SettingsSection};
+use crate::{
+    app::{Message, SettingsSection},
+    theme::{self, colors},
+};
 
 pub struct SettingsProps<'a> {
     pub draft: &'a AppConfig,
@@ -37,21 +40,6 @@ impl PresetEdit {
 }
 
 pub fn view(props: SettingsProps<'_>) -> Element<'_, Message> {
-    let nav = row![
-        button(text("Bibliothek")).on_press(Message::SwitchTab(MainTab::Library)),
-        button(text("Einstellungen")).on_press(Message::SwitchTab(MainTab::Settings)),
-    ]
-    .spacing(8);
-
-    let sections = row![
-        section_btn("OBS", SettingsSection::Obs, props.section),
-        section_btn("Speicher", SettingsSection::Storage, props.section),
-        section_btn("Presets", SettingsSection::Presets, props.section),
-        section_btn("Tags", SettingsSection::Tags, props.section),
-        section_btn("Autostart", SettingsSection::Autostart, props.section),
-    ]
-    .spacing(6);
-
     let body: Element<'_, Message> = match props.section {
         SettingsSection::Obs => obs_panel(props.draft, props.replay_seconds_text),
         SettingsSection::Storage => storage_panel(props.draft),
@@ -59,42 +47,58 @@ pub fn view(props: SettingsProps<'_>) -> Element<'_, Message> {
             presets_panel(props.preset_edits, props.draft, props.quick_action_hotkey)
         }
         SettingsSection::Tags => tags_panel(props.tags, props.new_tag),
-        SettingsSection::Autostart => {
-            autostart_panel(props.draft, props.app_version, props.update_note)
-        }
+        SettingsSection::Autostart => autostart_panel(props.draft),
+        SettingsSection::About => about_panel(props.app_version, props.update_note),
     };
 
-    container(
-        column![
-            nav,
-            text("Einstellungen").size(22),
-            text(props.status).size(13),
-            sections,
-            scrollable(body).height(Length::Fill),
-            row![
-                button(text("Speichern")).on_press(Message::SaveSettings),
-                button(text("OBS starten")).on_press(Message::LaunchObs),
-                button(text("OBS-Hooks anwenden")).on_press(Message::ApplyObsHooks),
-            ]
-            .spacing(8),
+    let actions = match props.section {
+        SettingsSection::Obs => row![
+            button(text("Speichern").size(13))
+                .padding([8, 14])
+                .style(theme::teal_button)
+                .on_press(Message::SaveSettings),
+            button(text("OBS starten").size(13))
+                .padding([8, 14])
+                .style(theme::outline_button)
+                .on_press(Message::LaunchObs),
+            button(text("OBS-Hooks anwenden").size(13))
+                .padding([8, 14])
+                .style(theme::outline_button)
+                .on_press(Message::ApplyObsHooks),
         ]
-        .spacing(10)
-        .padding(16),
-    )
+        .spacing(8),
+        SettingsSection::About => row![
+            button(text("Updates prüfen").size(13))
+                .padding([8, 14])
+                .style(theme::outline_button)
+                .on_press(Message::CheckUpdates),
+        ]
+        .spacing(8),
+        _ => row![
+            button(text("Speichern").size(13))
+                .padding([8, 14])
+                .style(theme::teal_button)
+                .on_press(Message::SaveSettings),
+        ]
+        .spacing(8),
+    };
+
+    column![
+        text(props.status).size(12).color(colors::MUTED),
+        scrollable(
+            container(body)
+                .padding(20)
+                .width(Length::Fill)
+                .style(theme::panel)
+        )
+        .height(Length::Fill),
+        actions,
+    ]
+    .spacing(14)
+    .padding(20)
     .width(Length::Fill)
     .height(Length::Fill)
     .into()
-}
-
-fn section_btn(label: &str, section: SettingsSection, current: SettingsSection) -> Element<'_, Message> {
-    let text_label = if section == current {
-        format!("{label} ✓")
-    } else {
-        label.to_string()
-    };
-    button(text(text_label))
-        .on_press(Message::SettingsSection(section))
-        .into()
 }
 
 fn obs_panel<'a>(draft: &'a AppConfig, replay_seconds_text: &'a str) -> Element<'a, Message> {
@@ -109,15 +113,20 @@ fn obs_panel<'a>(draft: &'a AppConfig, replay_seconds_text: &'a str) -> Element<
             Message::DraftObsExe,
         ),
         column![
-            text("Replay-Max (Sek., leer = unverändert)").size(13),
+            text("Replay-Max (Sek., leer = unverändert)")
+                .size(12)
+                .color(colors::MUTED),
             text_input("Replay-Max", replay_seconds_text)
                 .on_input(Message::DraftObsReplaySeconds)
-                .padding(8),
+                .padding(8)
+                .style(theme::field),
         ]
         .spacing(4),
-        text("„OBS-Hooks anwenden“ setzt Szene + RecRBTime über WebSocket.").size(12),
+        text("„OBS-Hooks anwenden“ setzt Szene + RecRBTime über WebSocket.")
+            .size(11)
+            .color(colors::MUTED),
     ]
-    .spacing(10)
+    .spacing(12)
     .into()
 }
 
@@ -129,10 +138,11 @@ fn storage_panel(draft: &AppConfig) -> Element<'_, Message> {
             &draft.clip_output_dir,
             Message::DraftOutputDir,
         ),
-        text("Clips werden unter YYYY/MM abgelegt. Der Ordner wird überwacht.").size(12),
-        text("Update-Prüfung und Autostart: siehe Abschnitt „Autostart“.").size(12),
+        text("Clips werden unter YYYY/MM abgelegt. Der Ordner wird überwacht.")
+            .size(11)
+            .color(colors::MUTED),
     ]
-    .spacing(10)
+    .spacing(12)
     .into()
 }
 
@@ -143,7 +153,9 @@ fn presets_panel<'a>(
 ) -> Element<'a, Message> {
     let mut col = column![
         text("Clip-Presets / Hotkeys").size(16),
-        text("Hotkey-Syntax: Ctrl+Shift+Digit1 (global-hotkey). Leer = keine Hotkey.").size(12),
+        text("Hotkey-Syntax: Ctrl+Shift+Digit1 (global-hotkey). Leer = keine Hotkey.")
+            .size(11)
+            .color(colors::MUTED),
         labeled_input(
             "Schnellaktion-Overlay-Hotkey",
             quick_action_hotkey,
@@ -156,31 +168,41 @@ fn presets_panel<'a>(
                 .as_deref()
                 .unwrap_or("(keine)")
         ))
-        .size(12),
+        .size(11)
+        .color(colors::MUTED),
     ]
-    .spacing(8);
+    .spacing(10);
 
     for (i, edit) in edits.iter().enumerate() {
         col = col.push(
             row![
-                text(format!("#{}", i + 1)).width(30),
+                text(format!("#{}", i + 1)).width(30).color(colors::MUTED),
                 text_input("Sekunden", &edit.seconds)
                     .on_input(move |v| Message::DraftPresetSeconds(i, v))
                     .padding(6)
-                    .width(100),
+                    .width(100)
+                    .style(theme::field),
                 text_input("Hotkey", &edit.hotkey)
                     .on_input(move |v| Message::DraftPresetHotkey(i, v))
                     .padding(6)
-                    .width(Length::Fill),
+                    .width(Length::Fill)
+                    .style(theme::field),
             ]
-            .spacing(8),
+            .spacing(8)
+            .align_y(Alignment::Center),
         );
     }
 
     col.push(
         row![
-            button(text("Preset +")).on_press(Message::AddPresetRow),
-            button(text("Letztes entfernen")).on_press(Message::RemoveLastPreset),
+            button(text("Preset +").size(12))
+                .padding([6, 10])
+                .style(theme::outline_button)
+                .on_press(Message::AddPresetRow),
+            button(text("Letztes entfernen").size(12))
+                .padding([6, 10])
+                .style(theme::ghost_button)
+                .on_press(Message::RemoveLastPreset),
         ]
         .spacing(8),
     )
@@ -193,13 +215,17 @@ fn tags_panel<'a>(tags: &'a [TagRecord], new_tag: &'a str) -> Element<'a, Messag
         list = list.push(
             row![
                 text(&tag.name).width(Length::Fill),
-                button(text("Löschen")).on_press(Message::DeleteTag(tag.id.clone())),
+                button(text("Löschen").size(12))
+                    .padding([4, 10])
+                    .style(theme::danger_button)
+                    .on_press(Message::DeleteTag(tag.id.clone())),
             ]
-            .spacing(8),
+            .spacing(8)
+            .align_y(Alignment::Center),
         );
     }
     if tags.is_empty() {
-        list = list.push(text("Noch keine Tags."));
+        list = list.push(text("Noch keine Tags.").size(12).color(colors::MUTED));
     }
 
     column![
@@ -209,21 +235,21 @@ fn tags_panel<'a>(tags: &'a [TagRecord], new_tag: &'a str) -> Element<'a, Messag
                 .on_input(Message::NewTagDraft)
                 .on_submit(Message::CreateTag)
                 .padding(8)
-                .width(Length::Fill),
-            button(text("Anlegen")).on_press(Message::CreateTag),
+                .width(Length::Fill)
+                .style(theme::field),
+            button(text("Anlegen").size(12))
+                .padding([8, 12])
+                .style(theme::teal_button)
+                .on_press(Message::CreateTag),
         ]
         .spacing(8),
         list,
     ]
-    .spacing(10)
+    .spacing(12)
     .into()
 }
 
-fn autostart_panel<'a>(
-    draft: &'a AppConfig,
-    app_version: &'a str,
-    update_note: &'a str,
-) -> Element<'a, Message> {
+fn autostart_panel(draft: &AppConfig) -> Element<'_, Message> {
     column![
         text("Autostart & Updates").size(16),
         checkbox(draft.autostart)
@@ -233,15 +259,25 @@ fn autostart_panel<'a>(
             "Schreibt/löscht den Wert „Easyclipper“ unter \
              HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run (nur Windows)."
         )
-        .size(12),
+        .size(11)
+        .color(colors::MUTED),
         space().height(8),
         checkbox(draft.check_for_updates)
             .label("Beim Start auf GitHub Releases prüfen")
             .on_toggle(Message::DraftCheckUpdates),
+    ]
+    .spacing(10)
+    .into()
+}
+
+fn about_panel<'a>(app_version: &'a str, update_note: &'a str) -> Element<'a, Message> {
+    column![
+        text("Über Easy Clip").size(16),
         text(format!("Version {app_version}")).size(13),
-        text(update_note).size(12),
-        button(text("Jetzt prüfen")).on_press(Message::CheckUpdates),
-        space().height(8),
+        text(update_note).size(12).color(colors::MUTED),
+        text("Schnelles OBS Replay-Buffer Clipping — Rust + iced.")
+            .size(12)
+            .color(colors::MUTED),
     ]
     .spacing(10)
     .into()
@@ -253,8 +289,11 @@ fn labeled_input<'a>(
     on_change: impl Fn(String) -> Message + 'a,
 ) -> Element<'a, Message> {
     column![
-        text(label).size(13),
-        text_input(label, value).on_input(on_change).padding(8),
+        text(label).size(12).color(colors::MUTED),
+        text_input(label, value)
+            .on_input(on_change)
+            .padding(8)
+            .style(theme::field),
     ]
     .spacing(4)
     .into()
