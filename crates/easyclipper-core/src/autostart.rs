@@ -1,7 +1,5 @@
 //! Windows Run-key autostart (packaged / Windows-only).
 
-use std::path::PathBuf;
-
 use thiserror::Error;
 use tracing::warn;
 
@@ -93,7 +91,7 @@ fn current_exe_quoted() -> Result<String, AutostartError> {
 }
 
 #[cfg(any(windows, test))]
-fn quote_path(path: &PathBuf) -> String {
+fn quote_path(path: &std::path::PathBuf) -> String {
     let s = path.to_string_lossy();
     if s.contains(' ') {
         format!("\"{s}\"")
