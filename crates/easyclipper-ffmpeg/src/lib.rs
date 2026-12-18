@@ -60,14 +60,23 @@ impl Default for FfmpegTools {
 impl FfmpegTools {
     /// Probe container duration in seconds via ffprobe.
     pub async fn probe_duration(&self, path: &Path) -> Result<f64, FfmpegError> {
+        Ok(self.probe_video_info(path).await?.duration_secs.ok_or_else(|| {
+            FfmpegError::DurationUnavailable(path.to_path_buf())
+        })?)
+    }
+
+    /// Probe duration + first video stream geometry/fps.
+    pub async fn probe_video_info(&self, path: &Path) -> Result<VideoInfo, FfmpegError> {
         ensure_exists(&self.ffprobe, |p| FfmpegError::FfprobeNotFound(p))?;
 
         let output = Command::new(&self.ffprobe)
             .args([
                 "-v",
                 "error",
+                "-select_streams",
+                "v:0",
                 "-show_entries",
-                "format=duration",
+                "stream=width,height,r_frame_rate,avg_frame_rate:format=duration",
                 "-of",
                 "json",
             ])
@@ -85,15 +94,100 @@ impl FfmpegTools {
             return Err(command_failed("ffprobe", &output));
         }
 
-        let parsed: ProbeFormat = serde_json::from_slice(&output.stdout)?;
-        let duration = parsed
+        let parsed: ProbePayload = serde_json::from_slice(&output.stdout)?;
+        let duration_secs = parsed
             .format
             .and_then(|f| f.duration)
             .and_then(|s| s.parse::<f64>().ok())
-            .filter(|d| d.is_finite() && *d > 0.0)
-            .ok_or_else(|| FfmpegError::DurationUnavailable(path.to_path_buf()))?;
+            .filter(|d| d.is_finite() && *d > 0.0);
+        let stream = parsed.streams.and_then(|mut s| s.pop());
+        let width = stream.as_ref().and_then(|s| s.width).filter(|w| *w > 0);
+        let height = stream.as_ref().and_then(|s| s.height).filter(|h| *h > 0);
+        let fps = stream
+            .as_ref()
+            .and_then(|s| parse_frame_rate(s.avg_frame_rate.as_deref()))
+            .or_else(|| {
+                stream
+                    .as_ref()
+                    .and_then(|s| parse_frame_rate(s.r_frame_rate.as_deref()))
+            });
 
-        Ok(duration)
+        Ok(VideoInfo {
+            duration_secs,
+            width,
+            height,
+            fps,
+        })
+    }
+
+    /// Extract a JPEG thumbnail (`-ss 1`, fallback frame 0).
+    pub async fn generate_thumbnail(
+        &self,
+        video: &Path,
+        out_jpg: &Path,
+    ) -> Result<PathBuf, FfmpegError> {
+        ensure_exists(&self.ffmpeg, |p| FfmpegError::FfmpegNotFound(p))?;
+        if let Some(parent) = out_jpg.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|source| FfmpegError::Spawn {
+                    program: "mkdir".into(),
+                    source,
+                })?;
+        }
+
+        if self
+            .run_thumbnail(video, out_jpg, Some("1"))
+            .await
+            .is_ok()
+            && out_jpg.is_file()
+        {
+            return Ok(out_jpg.to_path_buf());
+        }
+
+        self.run_thumbnail(video, out_jpg, None).await?;
+        if out_jpg.is_file() {
+            Ok(out_jpg.to_path_buf())
+        } else {
+            Err(FfmpegError::CommandFailed {
+                program: "ffmpeg".into(),
+                status: "0".into(),
+                stderr: "thumbnail file missing after ffmpeg".into(),
+            })
+        }
+    }
+
+    async fn run_thumbnail(
+        &self,
+        video: &Path,
+        out_jpg: &Path,
+        seek: Option<&str>,
+    ) -> Result<(), FfmpegError> {
+        let mut cmd = Command::new(&self.ffmpeg);
+        cmd.args(["-y", "-hide_banner", "-loglevel", "error"]);
+        if let Some(ss) = seek {
+            cmd.args(["-ss", ss]);
+        }
+        cmd.arg("-i").arg(video).args([
+            "-frames:v",
+            "1",
+            "-q:v",
+            "4",
+        ]);
+        cmd.arg(out_jpg);
+        let output = cmd
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .await
+            .map_err(|source| FfmpegError::Spawn {
+                program: self.ffmpeg.display().to_string(),
+                source,
+            })?;
+        if !output.status.success() {
+            return Err(command_failed("ffmpeg", &output));
+        }
+        Ok(())
     }
 
     /// Fast path: stream-copy trim from `start` for `duration` seconds.
@@ -206,14 +300,50 @@ pub struct TrimResult {
     pub trimmed_duration_secs: f64,
 }
 
+/// ffprobe summary for library import.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct VideoInfo {
+    pub duration_secs: Option<f64>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub fps: Option<f64>,
+}
+
 #[derive(Debug, Deserialize)]
-struct ProbeFormat {
+struct ProbePayload {
     format: Option<FormatDuration>,
+    streams: Option<Vec<ProbeStream>>,
 }
 
 #[derive(Debug, Deserialize)]
 struct FormatDuration {
     duration: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ProbeStream {
+    width: Option<u32>,
+    height: Option<u32>,
+    r_frame_rate: Option<String>,
+    avg_frame_rate: Option<String>,
+}
+
+fn parse_frame_rate(raw: Option<&str>) -> Option<f64> {
+    let raw = raw?.trim();
+    if raw.is_empty() || raw == "0/0" {
+        return None;
+    }
+    let fps = if let Some((n, d)) = raw.split_once('/') {
+        let n: f64 = n.parse().ok()?;
+        let d: f64 = d.parse().ok()?;
+        if d <= 0.0 {
+            return None;
+        }
+        n / d
+    } else {
+        raw.parse().ok()?
+    };
+    (fps.is_finite() && (1.0..=240.0).contains(&fps)).then_some(fps)
 }
 
 fn ensure_exists(path: &Path, err: impl FnOnce(PathBuf) -> FfmpegError) -> Result<(), FfmpegError> {

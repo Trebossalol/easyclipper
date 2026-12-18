@@ -11,11 +11,14 @@ easyclipper-ffmpeg = { workspace = true }
 futures-util = { workspace = true }
 notify = { workspace = true }
 obws = { workspace = true }
+open = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
+trash = { workspace = true }
+uuid = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

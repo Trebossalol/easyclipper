@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-/// Directory for `config.json` and future library index files.
+/// Directory for `config.json`, `clips.json`, `tags.json`, and thumbnails.
 ///
 /// - Windows: `%APPDATA%\EasyClipper`
 /// - Other: `$XDG_CONFIG_HOME/EasyClipper` or `~/.config/EasyClipper`
@@ -31,6 +31,21 @@ pub fn config_path() -> PathBuf {
     app_data_dir().join("config.json")
 }
 
+/// Path to `clips.json` library index.
+pub fn clips_path() -> PathBuf {
+    app_data_dir().join("clips.json")
+}
+
+/// Path to `tags.json`.
+pub fn tags_path() -> PathBuf {
+    app_data_dir().join("tags.json")
+}
+
+/// Directory for JPEG thumbnails (`{id}.jpg`).
+pub fn thumbnails_dir() -> PathBuf {
+    app_data_dir().join("thumbnails")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -42,5 +57,13 @@ mod tests {
         assert!(p
             .components()
             .any(|c| c.as_os_str() == "EasyClipper"));
+    }
+
+    #[test]
+    fn library_paths_share_app_data_root() {
+        let root = app_data_dir();
+        assert_eq!(clips_path().parent(), Some(root.as_path()));
+        assert_eq!(tags_path().parent(), Some(root.as_path()));
+        assert_eq!(thumbnails_dir().parent(), Some(root.as_path()));
     }
 }

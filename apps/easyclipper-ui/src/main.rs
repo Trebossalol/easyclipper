@@ -1,8 +1,9 @@
-//! Easyclipper tray MVP (Milestone 2): iced daemon + OS hotkeys + Fast clip.
+//! Easyclipper tray + library UI (Milestone 3).
 
 mod app;
 mod hotkeys;
 mod tray;
+mod views;
 
 use tracing_subscriber::EnvFilter;
 

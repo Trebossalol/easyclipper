@@ -6,6 +6,7 @@ Pure-Rust rewrite of [Easy Clip](https://github.com/Trebossalol/easy-clip): save
 
 - **M1** — headless CLI + OBS WebSocket v5 + Fast trim  
 - **M2** — iced tray app, OS global hotkeys, `config.json`, confirm toast  
+- **M3** — clip library, tags, thumbnails, settings, folder watcher  
 
 Windows is the product target; Linux is best-effort for development (see [docs/tray-mvp.md](docs/tray-mvp.md)).
 
@@ -21,6 +22,7 @@ apps/
 docs/
   latency.md            # T_poll / T_trim measurement notes
   tray-mvp.md           # tray / hotkeys / Linux limitations
+  library-settings.md   # library + settings (M3)
 ```
 
 ## Requirements
@@ -47,7 +49,7 @@ cargo run -p easyclipper-ui --release
 - Tray menu: clip presets, status window, quit
 - Confirm toast after each clip; single-flight lock rejects overlapping jobs
 
-Details: [docs/tray-mvp.md](docs/tray-mvp.md).
+Details: [docs/tray-mvp.md](docs/tray-mvp.md). Library/settings: [docs/library-settings.md](docs/library-settings.md).
 
 ## CLI clip (M1 Fast path)
 
@@ -78,7 +80,6 @@ Covers ffmpeg stream-copy, file-stability wait, config round-trip, and clip lock
 
 ## Out of scope (later)
 
-- Library UI / settings panels (M3)
 - Accurate re-encode cutter / GIF / downscale (M4)
 - AppData migration from Electron EasyClip, installer (M5)
 - Logitech / G HUB / Action Ring — out of product scope
